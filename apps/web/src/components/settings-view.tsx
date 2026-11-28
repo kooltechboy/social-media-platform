@@ -20,10 +20,15 @@ import {
   ChevronRight,
   Sparkles,
   Smartphone,
+  MapPin,
+  Share2,
+  BellRing,
+  ExternalLink,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useAuth } from './auth-provider';
 import { usePwa } from './pwa/pwa-provider';
+import { useDeviceCapabilities } from '../hooks/useDeviceCapabilities';
 import { AvatarUpload, CoverUpload } from './avatar-upload';
 import {
   updateProfileBasicAction,
@@ -90,8 +95,9 @@ export default function SettingsView({
   initialNotificationPrefs,
   userEmail,
 }: SettingsViewProps) {
-  const { signOut, refresh } = useAuth();
+  const { user, signOut, refresh } = useAuth();
   const pwa = usePwa();
+  const device = useDeviceCapabilities({ userId: user?.id });
   const { t, setLocale, locale: currentLocale } = useTranslation();
   const [activeSection, setActiveSection] = useState<SettingsSection>('account');
   const [profile, setProfile] = useState(initialProfile);
@@ -682,6 +688,84 @@ export default function SettingsView({
                   </button>
                 </div>
               </form>
+
+              {/* Device Web Push Subscription Manager (VAPID + Supabase) */}
+              <div className="p-4 md:p-5 rounded-2xl bg-[#131D33] border border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <BellRing className="w-4 h-4 text-brand-caribbeanSea" />
+                      <h3 className="text-xs md:text-sm font-bold text-white">
+                        Browser &amp; Home-Screen Push Alerts
+                      </h3>
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                          device.push.permission === 'granted' && device.push.isSubscribed
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : device.push.permission === 'denied'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            : 'bg-white/5 text-brand-sandstone/70 border-white/15'
+                        }`}
+                      >
+                        {device.push.isSubscribed
+                          ? 'Subscribed'
+                          : device.push.permission}
+                      </span>
+                    </div>
+                    <p className="text-[11px] md:text-xs text-brand-sandstone/60">
+                      Receive instant alerts for messages, replies, live streams, and payouts on this device.
+                    </p>
+                  </div>
+
+                  {device.isHydrated && device.support.notifications && (
+                    <button
+                      type="button"
+                      disabled={device.push.isLoading}
+                      onClick={async () => {
+                        if (device.push.isSubscribed) {
+                          const res = await device.push.disablePush();
+                          if (res.ok) {
+                            device.vibrate('light');
+                            setFeedback({ error: null, success: 'Push notifications disabled on this device.' });
+                          }
+                        } else {
+                          const res = await device.push.enablePush();
+                          if (res.ok) {
+                            device.vibrate('success');
+                            setFeedback({ error: null, success: 'Push notifications enabled for this device.' });
+                          } else if (res.error) {
+                            setFeedback({ error: res.error, success: null });
+                          }
+                        }
+                      }}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-bold min-h-[44px] flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
+                        device.push.isSubscribed
+                          ? 'bg-white/10 hover:bg-rose-500/20 text-white hover:text-rose-200 border border-white/15'
+                          : 'tk-btn-primary'
+                      }`}
+                    >
+                      {device.push.isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>
+                        {device.push.isSubscribed ? 'Disable on Device' : 'Enable Push Alerts'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {device.push.error && (
+                  <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2">
+                    {device.push.error}
+                  </p>
+                )}
+
+                {device.push.recoverySteps.length > 0 && (
+                  <ul className="text-[11px] text-brand-sandstone/75 list-disc list-inside space-y-1 bg-[#0D1527] rounded-xl p-3 border border-white/10">
+                    {device.push.recoverySteps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </section>
           )}
 
@@ -948,7 +1032,7 @@ export default function SettingsView({
                 </div>
 
                 {/* Action Trigger based on platform and install state */}
-                <div className="pt-3 border-t border-slate-800/80">
+                <div className="pt-3 border-t border-slate-800/80 space-y-4">
                   {pwa.isInstalled || pwa.isStandalone ? (
                     <div className="flex items-center justify-between">
                       <span className="text-xs md:text-sm text-brand-sandstone/70">
@@ -960,13 +1044,13 @@ export default function SettingsView({
                       <button
                         type="button"
                         onClick={() => pwa.promptInstall()}
-                        className="flex items-center gap-2 bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral hover:opacity-95 text-slate-950 font-black text-xs md:text-sm py-2.5 md:py-3 px-5 md:px-6 rounded-xl transition-all shadow-md shadow-brand-caribbeanSea/20 cursor-pointer min-h-[42px] md:min-h-[46px]"
+                        className="flex items-center gap-2 bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral hover:opacity-95 text-slate-950 font-black text-xs md:text-sm py-2.5 md:py-3 px-5 md:px-6 rounded-xl transition-all shadow-md shadow-brand-caribbeanSea/20 cursor-pointer min-h-[44px]"
                       >
                         <Smartphone className="w-4 h-4 md:w-5 md:h-5" />
                         <span>Add TUKUBI to Home Screen</span>
                       </button>
                       <p className="text-[11px] md:text-xs text-brand-sandstone/60">
-                        Safari on iOS requires adding to Home Screen via the Share menu.
+                        Safari on iOS requires tapping Share &rarr; &ldquo;Add to Home Screen&rdquo;.
                       </p>
                     </div>
                   ) : pwa.hasNativePrompt ? (
@@ -974,10 +1058,10 @@ export default function SettingsView({
                       <button
                         type="button"
                         onClick={() => pwa.promptInstall()}
-                        className="flex items-center gap-2 bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral hover:opacity-95 text-slate-950 font-black text-xs md:text-sm py-2.5 md:py-3 px-5 md:px-6 rounded-xl transition-all shadow-md shadow-brand-caribbeanSea/20 cursor-pointer min-h-[42px] md:min-h-[46px]"
+                        className="flex items-center gap-2 bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral hover:opacity-95 text-slate-950 font-black text-xs md:text-sm py-2.5 md:py-3 px-5 md:px-6 rounded-xl transition-all shadow-md shadow-brand-caribbeanSea/20 cursor-pointer min-h-[44px]"
                       >
                         <Download className="w-4 h-4 md:w-5 md:h-5" />
-                        <span>Install TUKUBI App</span>
+                        <span>Install Tukubi App</span>
                       </button>
                       <p className="text-[11px] md:text-xs text-brand-sandstone/60">
                         Clicking install will prompt your browser to add TUKUBI to your device.
@@ -986,10 +1070,148 @@ export default function SettingsView({
                   ) : (
                     <div className="space-y-2">
                       <div className="text-xs md:text-sm text-brand-sandstone/80">
-                        To install TUKUBI on this device, open <strong className="text-brand-sandstone">https://www.tukubi.com</strong> in Google Chrome, Microsoft Edge, or Safari on iOS, and select <em>Install</em> from the browser menu or this Settings page.
+                        To install TUKUBI on this device, open <strong className="text-brand-sandstone">https://www.tukubi.com</strong> in Google Chrome, Microsoft Edge, Brave, or Safari on iOS, and select <em>Install</em> from the browser menu or this Settings page.
                       </div>
                     </div>
                   )}
+
+                  {/* Native App Store & Google Play Coexistence */}
+                  <div className="p-3.5 rounded-xl bg-[#0D1527] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <span className="text-xs font-bold text-white block">
+                        Prefer a Native App Store Download?
+                      </span>
+                      <span className="text-[11px] text-brand-sandstone/60 block">
+                        The instant-access PWA works alongside our official Google Play &amp; Apple App Store apps.
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {process.env.NEXT_PUBLIC_ANDROID_PLAY_STORE_URL ? (
+                        <a
+                          href={process.env.NEXT_PUBLIC_ANDROID_PLAY_STORE_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-white min-h-[40px]"
+                        >
+                          <span>Google Play</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <Link
+                          href="/about#mobile-apps"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-brand-sandstone min-h-[40px]"
+                        >
+                          <span>Google Play</span>
+                        </Link>
+                      )}
+                      {process.env.NEXT_PUBLIC_IOS_APP_STORE_URL ? (
+                        <a
+                          href={process.env.NEXT_PUBLIC_IOS_APP_STORE_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-white min-h-[40px]"
+                        >
+                          <span>App Store</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <Link
+                          href="/about#mobile-apps"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-brand-sandstone min-h-[40px]"
+                        >
+                          <span>App Store</span>
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Native Device Permissions & Hardware Capabilities Panel */}
+              <div className="p-5 md:p-6 rounded-2xl bg-[#131D33] border border-slate-800 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm md:text-base font-black text-white">
+                      Device Hardware &amp; Permissions
+                    </h3>
+                    <p className="text-[11px] md:text-xs text-brand-sandstone/60">
+                      Location stays private by default and hardware permissions are only requested on your tap.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void device.refreshPermissions()}
+                    className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-brand-sandstone min-h-[38px] cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-[#0D1527] border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-brand-caribbeanSea" /> GPS Location
+                      </span>
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/5 text-brand-sandstone/80 border border-white/10">
+                        {device.permissions.geolocation}
+                      </span>
+                    </div>
+                    {device.geolocation.position && (
+                      <p className="text-[11px] text-emerald-300">
+                        Verified ({device.geolocation.position.latitude.toFixed(4)}, {device.geolocation.position.longitude.toFixed(4)})
+                      </p>
+                    )}
+                    {device.geolocation.error && (
+                      <p className="text-[11px] text-amber-300">{device.geolocation.error}</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={device.geolocation.isLoading}
+                      onClick={() => void device.geolocation.requestLocation()}
+                      className="w-full py-2 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-white min-h-[38px] cursor-pointer"
+                    >
+                      {device.geolocation.isLoading ? 'Locating…' : 'Verify Location Access'}
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#0D1527] border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Camera className="w-3.5 h-3.5 text-brand-goldenHour" /> Camera &amp; Mic
+                      </span>
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/5 text-brand-sandstone/80 border border-white/10">
+                        {device.permissions.camera}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-brand-sandstone/60">
+                      Used on demand for Reels, Stories, QR capture, and Live broadcasts.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await device.share({
+                          title: 'TUKUBI — The Caribbean Connected.',
+                          text: 'Connect with Caribbean culture, creators, and diaspora communities on TUKUBI.',
+                          url: 'https://www.tukubi.com',
+                        });
+                        if (res.ok) {
+                          device.vibrate('success');
+                          setFeedback({
+                            error: null,
+                            success:
+                              res.method === 'clipboard'
+                                ? 'TUKUBI link copied to clipboard.'
+                                : 'Share sheet opened.',
+                          });
+                        }
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-white min-h-[38px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-brand-caribbeanSea" />
+                      <span>Share TUKUBI App</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </section>

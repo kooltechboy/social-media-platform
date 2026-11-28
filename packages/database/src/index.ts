@@ -6,7 +6,7 @@ export type Table =
   | 'follows' | 'blocks' | 'friendships' | 'mutes'
   | 'posts' | 'comments' | 'post_reactions' | 'post_media' | 'post_hashtags' | 'post_mentions' | 'post_shares' | 'saved_posts'
   | 'communities' | 'community_members' | 'community_roles'
-  | 'notifications' | 'notification_preferences' | 'analytics_events' | 'feature_flags'
+  | 'notifications' | 'notification_preferences' | 'user_push_subscriptions' | 'analytics_events' | 'feature_flags'
   | 'reports' | 'moderation_cases' | 'moderation_actions' | 'risk_scores'
   | 'conversations' | 'conversation_members' | 'messages' | 'message_attachments' | 'message_receipts' | 'message_reactions' | 'message_requests'
   | 'stories' | 'story_views' | 'videos' | 'video_views' | 'creator_accounts' | 'subscriptions'

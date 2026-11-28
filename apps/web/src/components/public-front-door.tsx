@@ -454,6 +454,43 @@ export default function PublicFrontDoor() {
               Sign In to Existing Account
             </Link>
           </div>
+
+          {/* Native Store & Instant PWA Coexistence Strip */}
+          <div id="mobile-apps" className="mt-8 pt-6 border-t border-white/10 flex flex-col items-center gap-3">
+            <p className="text-xs font-semibold text-brand-sandstone/75">
+              Access TUKUBI everywhere — instant Web App or native mobile apps on iOS &amp; Android
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {process.env.NEXT_PUBLIC_IOS_APP_STORE_URL ? (
+                <a
+                  href={process.env.NEXT_PUBLIC_IOS_APP_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-white transition-colors min-h-[44px] flex items-center gap-2"
+                >
+                  <span>Download on the Apple App Store</span>
+                </a>
+              ) : (
+                <span className="px-4 py-2.5 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-semibold text-brand-sandstone/85 min-h-[44px] flex items-center">
+                  Apple App Store (iOS)
+                </span>
+              )}
+              {process.env.NEXT_PUBLIC_ANDROID_PLAY_STORE_URL ? (
+                <a
+                  href={process.env.NEXT_PUBLIC_ANDROID_PLAY_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-white transition-colors min-h-[44px] flex items-center gap-2"
+                >
+                  <span>Get it on Google Play</span>
+                </a>
+              ) : (
+                <span className="px-4 py-2.5 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-semibold text-brand-sandstone/85 min-h-[44px] flex items-center">
+                  Google Play (Android)
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 

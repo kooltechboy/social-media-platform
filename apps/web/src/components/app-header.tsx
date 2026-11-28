@@ -160,7 +160,7 @@ export default function AppHeader() {
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#070D1A]/80 backdrop-blur-2xl backdrop-saturate-150 px-3 sm:px-6 lg:px-8 3xl:px-10 py-2.5 flex items-center justify-between gap-2 sm:gap-4"
+      className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#070D1A]/80 backdrop-blur-2xl backdrop-saturate-150 px-3 sm:px-6 lg:px-8 3xl:px-10 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 sm:gap-4"
       role="banner"
     >
       {/* ────────────────────────────────────────────────────────── */}

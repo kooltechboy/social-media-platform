@@ -38,7 +38,7 @@ export function TukubiMasterGateway() {
       <CaribbeanAtmosphere />
 
       {/* ── 2. Top Navigation Bar (Floating Glassmorphic Container) ── */}
-      <header className="relative z-30 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-2">
+      <header className="relative z-30 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-[max(1rem,env(safe-area-inset-top))] pb-2">
         <div className="w-full px-5 py-3 rounded-2xl bg-white/[0.03] backdrop-blur-xl border border-cyan-400/20 shadow-lg shadow-black/40 flex items-center justify-between">
           {/* Left Brand Lockup matching the mockup */}
           <Link href="/" className="inline-flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8] rounded-xl group">
