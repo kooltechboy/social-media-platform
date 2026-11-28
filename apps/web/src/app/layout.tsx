@@ -17,24 +17,31 @@ import { PwaProvider } from '../components/pwa/pwa-provider';
 import { NotificationsRealtimeProvider } from '../components/notifications-realtime-provider';
 import { createSupabaseServerClient } from '../lib/supabase/server';
 import { PostHogProvider } from '../components/posthog-provider';
-import { Inter, Plus_Jakarta_Sans, Playfair_Display } from 'next/font/google';
+import localFont from 'next/font/local';
 
-// Self-hosted at build time by next/font (no runtime request to Google).
-const fontSans = Inter({
-  subsets: ['latin'],
+// Fonts are vendored in ./fonts (latin subset variable woff2, SIL OFL 1.1) and
+// loaded via next/font/local. This removes the build-time network fetch to
+// Google Fonts that next/font/google performs, which made CI/Vercel builds fail
+// whenever fonts.googleapis.com was slow, rate-limited, or unreachable.
+const fontSans = localFont({
+  src: './fonts/Inter-Latin-Variable.woff2',
+  weight: '100 900',
+  style: 'normal',
   display: 'swap',
   variable: '--font-sans',
 });
-const fontDisplay = Plus_Jakarta_Sans({
-  subsets: ['latin'],
+const fontDisplay = localFont({
+  src: './fonts/PlusJakartaSans-Latin-Variable.woff2',
+  weight: '200 800',
+  style: 'normal',
   display: 'swap',
-  weight: ['500', '600', '700'],
   variable: '--font-display',
 });
-const fontSerif = Playfair_Display({
-  subsets: ['latin'],
+const fontSerif = localFont({
+  src: './fonts/PlayfairDisplay-Latin-Variable.woff2',
+  weight: '400 900',
+  style: 'normal',
   display: 'swap',
-  weight: ['400', '600', '700', '800'],
   variable: '--font-serif',
 });
 

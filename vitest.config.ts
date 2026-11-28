@@ -6,6 +6,7 @@ export default defineConfig({
     alias: {
       '@': fileURLToPath(new URL('./apps/web/src', import.meta.url)),
       'next/font/google': fileURLToPath(new URL('./tests/mocks/next-font-google.ts', import.meta.url)),
+      'next/font/local': fileURLToPath(new URL('./tests/mocks/next-font-local.ts', import.meta.url)),
     },
   },
   test: {
