@@ -34,6 +34,7 @@ interface ConversationItem {
   lastMessageAt?: string | null;
   kind?: string;
   otherUserId?: string | null;
+  communityId?: string | null;
 }
 
 interface MessageItem {
@@ -73,7 +74,9 @@ export function MessagesScreen({ route }: any) {
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string>('');
+  const [selectedKind, setSelectedKind] = useState<string | null>(null);
   const [selectedOtherUserId, setSelectedOtherUserId] = useState<string | null>(null);
+  const [selectedCommunityId, setSelectedCommunityId] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [draft, setDraft] = useState('');
@@ -82,6 +85,7 @@ export function MessagesScreen({ route }: any) {
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [blockedUserIds, setBlockedUserIds] = useState<Set<string>>(new Set());
   const [excludedSenderIds, setExcludedSenderIds] = useState<Set<string>>(new Set());
+  const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -124,7 +128,7 @@ export function MessagesScreen({ route }: any) {
       const [membersRes, safetyFilters] = await Promise.all([
         supabase
           .from('conversation_members')
-          .select('conversation_id, last_read_sequence, conversations(id, kind, title, last_message_at, last_sequence_number)')
+          .select('conversation_id, last_read_sequence, conversations(id, kind, title, community_id, last_message_at, last_sequence_number)')
           .eq('profile_id', user.id)
           .is('left_at', null)
           .order('last_message_at', { ascending: false, foreignTable: 'conversations' }),
@@ -132,6 +136,14 @@ export function MessagesScreen({ route }: any) {
       ]);
 
       if (membersRes.error) throw membersRes.error;
+      if (safetyFilters.error) {
+        setSafetyFilterError(
+          `Safety filters could not be loaded (${safetyFilters.error}). Conversations are paused until block & mute preferences are verified.`
+        );
+        setConversations([]);
+        return;
+      }
+      setSafetyFilterError(null);
       const members = membersRes.data || [];
 
       const blockedSet = new Set(safetyFilters.blockedIds);
@@ -140,20 +152,24 @@ export function MessagesScreen({ route }: any) {
         safetyFilters.mutedIds
       );
       setBlockedUserIds(blockedSet);
+      excludedSenderIdsRef.current = excludedSet;
       setExcludedSenderIds(excludedSet);
 
-      const convIds = members
+      const directConvIds = members
+        .filter((m: any) => m.conversations?.kind === 'direct')
         .map((m: any) => m.conversations?.id || m.conversation_id)
         .filter(Boolean);
       const otherByConvId = new Map<string, { id: string; name: string }>();
 
-      if (convIds.length > 0) {
-        const { data: peerRows } = await supabase
+      if (directConvIds.length > 0) {
+        const { data: peerRows, error: peerError } = await supabase
           .from('conversation_members')
           .select('conversation_id, profile_id, profiles:profile_id(id, display_name, username)')
-          .in('conversation_id', convIds)
+          .in('conversation_id', directConvIds)
           .neq('profile_id', user.id)
           .is('left_at', null);
+
+        if (peerError) throw peerError;
 
         for (const row of (peerRows || []) as any[]) {
           if (!otherByConvId.has(row.conversation_id)) {
@@ -170,7 +186,8 @@ export function MessagesScreen({ route }: any) {
         .map((m: any) => {
           const conv = m.conversations;
           const convId = conv?.id || m.conversation_id;
-          const peer = otherByConvId.get(convId);
+          const isDirect = conv?.kind === 'direct';
+          const peer = isDirect ? otherByConvId.get(convId) : undefined;
           const unread = Math.max(0, (conv?.last_sequence_number || 0) - (m.last_read_sequence || 0));
           return {
             id: convId,
@@ -179,7 +196,8 @@ export function MessagesScreen({ route }: any) {
             unread,
             lastMessageAt: conv?.last_message_at,
             kind: conv?.kind,
-            otherUserId: peer?.id ?? null,
+            otherUserId: isDirect ? (peer?.id ?? null) : null,
+            communityId: conv?.community_id ?? null,
           };
         })
         .filter((item: ConversationItem) => {
@@ -189,8 +207,9 @@ export function MessagesScreen({ route }: any) {
           return true;
         });
       setConversations(items);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[MessagesScreen] loadConversations error:', err);
+      setSafetyFilterError(err?.message || 'Unable to load conversations safely.');
     } finally {
       setLoadingConversations(false);
     }
@@ -237,7 +256,9 @@ export function MessagesScreen({ route }: any) {
     }
     setSelectedId(item.id);
     setSelectedName(item.name);
-    setSelectedOtherUserId(item.otherUserId ?? null);
+    setSelectedKind(item.kind ?? null);
+    setSelectedOtherUserId(item.kind === 'group' ? null : (item.otherUserId ?? null));
+    setSelectedCommunityId(item.communityId ?? null);
     setMessages([]);
     loadMessages(item.id);
 
@@ -303,14 +324,108 @@ export function MessagesScreen({ route }: any) {
 
   // ── Check route params for direct conversation deep link ──────────────────
   useEffect(() => {
-    if (route?.params?.conversationId) {
-      handleSelectConversation({
-        id: route.params.conversationId,
-        name: route.params.targetName || 'Direct Message',
-        preview: 'Conversation opened',
-        unread: 0,
-      });
-    }
+    const deepLinkConvId = route?.params?.conversationId;
+    if (!deepLinkConvId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user || cancelled) return;
+
+        const [convRes, safetyFilters] = await Promise.all([
+          supabase
+            .from('conversations')
+            .select('id, kind, title, community_id')
+            .eq('id', deepLinkConvId)
+            .maybeSingle(),
+          fetchBlockedAndMutedIds(supabase, user.id),
+        ]);
+
+        if (cancelled) return;
+        if (safetyFilters.error) {
+          setSafetyFilterError(
+            `Safety filters could not be loaded (${safetyFilters.error}). Thread access is paused until block & mute preferences are verified.`
+          );
+          return;
+        }
+        setSafetyFilterError(null);
+
+        const blockedSet = new Set(safetyFilters.blockedIds);
+        const excludedSet = buildExcludedAuthorIdSet(
+          safetyFilters.blockedIds,
+          safetyFilters.mutedIds
+        );
+        setBlockedUserIds(blockedSet);
+        excludedSenderIdsRef.current = excludedSet;
+        setExcludedSenderIds(excludedSet);
+
+        const conv = convRes.data as {
+          id: string;
+          kind?: string;
+          title?: string | null;
+          community_id?: string | null;
+        } | null;
+
+        let resolvedOtherUserId: string | null = null;
+        let resolvedName: string = route?.params?.targetName || conv?.title || 'Direct Message';
+
+        if (conv?.kind === 'direct') {
+          const { data: peerRow, error: peerError } = await supabase
+            .from('conversation_members')
+            .select('profile_id, profiles:profile_id(id, display_name, username)')
+            .eq('conversation_id', deepLinkConvId)
+            .neq('profile_id', user.id)
+            .is('left_at', null)
+            .limit(1)
+            .maybeSingle();
+
+          if (peerError) {
+            setSafetyFilterError(peerError.message || 'Unable to verify conversation participants.');
+            return;
+          }
+
+          if (peerRow) {
+            resolvedOtherUserId = peerRow.profile_id;
+            const prof = Array.isArray((peerRow as any).profiles)
+              ? (peerRow as any).profiles[0]
+              : (peerRow as any).profiles;
+            resolvedName =
+              route?.params?.targetName ||
+              conv?.title ||
+              prof?.display_name ||
+              prof?.username ||
+              'Direct Message';
+          }
+
+          if (resolvedOtherUserId && blockedSet.has(resolvedOtherUserId)) {
+            Alert.alert('Conversation Unavailable', 'This user is blocked.');
+            return;
+          }
+        } else if (conv?.kind === 'group') {
+          resolvedName = route?.params?.targetName || conv?.title || 'Group Chat';
+        }
+
+        if (cancelled) return;
+        handleSelectConversation({
+          id: deepLinkConvId,
+          name: resolvedName,
+          preview: 'Conversation opened',
+          unread: 0,
+          kind: conv?.kind,
+          otherUserId: resolvedOtherUserId,
+          communityId: conv?.community_id ?? null,
+        });
+      } catch (err: any) {
+        if (!cancelled) {
+          setSafetyFilterError(err?.message || 'Unable to open conversation safely.');
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [route?.params?.conversationId, route?.params?.targetName, handleSelectConversation]);
 
   // Cleanup realtime on unmount
@@ -463,7 +578,9 @@ export function MessagesScreen({ route }: any) {
         if (selectedOtherUserId === blockedId) {
           setSelectedId(null);
           setSelectedName('');
+          setSelectedKind(null);
           setSelectedOtherUserId(null);
+          setSelectedCommunityId(null);
         }
       }}
     />
@@ -494,6 +611,9 @@ export function MessagesScreen({ route }: any) {
             onPress={() => {
               setSelectedId(null);
               setSelectedName('');
+              setSelectedKind(null);
+              setSelectedOtherUserId(null);
+              setSelectedCommunityId(null);
               setMessages([]);
               if (realtimeChannelRef.current) {
                 supabase.removeChannel(realtimeChannelRef.current);
@@ -516,7 +636,9 @@ export function MessagesScreen({ route }: any) {
 
           <View style={styles.threadHeaderMeta}>
             <Text style={styles.threadTitle} numberOfLines={1}>{selectedName}</Text>
-            <Text style={styles.threadSubtitle}>Direct Thread</Text>
+            <Text style={styles.threadSubtitle}>
+              {selectedKind === 'group' ? 'Group Thread' : 'Direct Thread'}
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -525,11 +647,18 @@ export function MessagesScreen({ route }: any) {
               const incomingMessage = [...messages]
                 .reverse()
                 .find((m) => m.sender_id && m.sender_id !== currentUserId);
-              if (selectedOtherUserId) {
+              if (selectedKind !== 'group' && selectedOtherUserId) {
                 setSafetyTarget({
                   targetType: 'profile',
                   targetId: selectedOtherUserId,
                   targetAuthorId: selectedOtherUserId,
+                  targetAuthorName: selectedName,
+                });
+              } else if (selectedKind === 'group' && selectedCommunityId) {
+                setSafetyTarget({
+                  targetType: 'community',
+                  targetId: selectedCommunityId,
+                  targetAuthorId: null,
                   targetAuthorName: selectedName,
                 });
               } else if (incomingMessage) {
@@ -539,6 +668,13 @@ export function MessagesScreen({ route }: any) {
                   targetAuthorId: incomingMessage.sender_id,
                   targetAuthorName: selectedName,
                 });
+              } else {
+                Alert.alert(
+                  'No Reportable Content Yet',
+                  selectedKind === 'group'
+                    ? 'Tap ••• next to any member message to report it or block that sender.'
+                    : 'Wait for a message or reload the thread to report or block this participant.'
+                );
               }
             }}
             accessibilityRole="button"
@@ -547,6 +683,24 @@ export function MessagesScreen({ route }: any) {
             <Ionicons name="ellipsis-horizontal" size={18} color={TOKENS.textMuted} />
           </TouchableOpacity>
         </View>
+
+        {safetyFilterError ? (
+          <View style={styles.safetyErrorBanner}>
+            <Ionicons name="alert-circle-outline" size={18} color={TOKENS.danger} />
+            <Text style={styles.safetyErrorText}>{safetyFilterError}</Text>
+            <TouchableOpacity
+              style={styles.safetyRetryBtn}
+              onPress={() => {
+                setLoadingConversations(true);
+                loadConversations();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading safety filters"
+            >
+              <Text style={styles.safetyRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* Messages */}
         {loadingMessages ? (
@@ -673,6 +827,24 @@ export function MessagesScreen({ route }: any) {
           <Text style={styles.newChatBtnText}>New Message</Text>
         </TouchableOpacity>
       </View>
+
+      {safetyFilterError ? (
+        <View style={styles.safetyErrorBanner}>
+          <Ionicons name="alert-circle-outline" size={18} color={TOKENS.danger} />
+          <Text style={styles.safetyErrorText}>{safetyFilterError}</Text>
+          <TouchableOpacity
+            style={styles.safetyRetryBtn}
+            onPress={() => {
+              setLoadingConversations(true);
+              loadConversations();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading safety filters"
+          >
+            <Text style={styles.safetyRetryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {conversations.length === 0 ? (
         <View style={styles.centered}>
@@ -1150,5 +1322,37 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  safetyErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 14,
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: TOKENS.danger,
+  },
+  safetyErrorText: {
+    flex: 1,
+    color: TOKENS.textPrimary,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  safetyRetryBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyRetryText: {
+    color: TOKENS.actionText,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

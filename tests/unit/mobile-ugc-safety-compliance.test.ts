@@ -378,5 +378,29 @@ describe('Mobile App Store UGC Safety Compliance (Apple 1.2 & Google Play)', () 
       expect(content).toContain('ensureUgcTermsAccepted');
       expect(content).toContain('acceptMobileUgcTerms');
     });
+
+    it('enforces fail-closed safetyFilters.error checks, ref-synced Reels comment filtering, and Messages direct/group attribution', () => {
+      const safetyScreens = [
+        'screens/HomeScreen.tsx',
+        'screens/FeedsScreen.tsx',
+        'screens/ReelsScreen.tsx',
+        'screens/ProfileScreen.tsx',
+        'screens/MessagesScreen.tsx',
+      ];
+      for (const relPath of safetyScreens) {
+        const content = fs.readFileSync(path.join(mobileRoot, relPath), 'utf-8');
+        expect(content, `${relPath} must check safetyFilters.error`).toContain('safetyFilters.error');
+      }
+
+      const reelsContent = fs.readFileSync(path.join(mobileRoot, 'screens/ReelsScreen.tsx'), 'utf-8');
+      expect(reelsContent).toContain('excludedAuthorIdsRef');
+      expect(reelsContent).toContain('excludedAuthorIdsRef.current.has');
+
+      const messagesContent = fs.readFileSync(path.join(mobileRoot, 'screens/MessagesScreen.tsx'), 'utf-8');
+      expect(messagesContent).toContain("m.conversations?.kind === 'direct'");
+      expect(messagesContent).toContain("conv?.kind === 'direct'");
+      expect(messagesContent).toContain('if (peerError)');
+      expect(messagesContent).toContain('No Reportable Content Yet');
+    });
   });
 });

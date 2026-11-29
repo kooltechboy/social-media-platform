@@ -105,8 +105,17 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
 
       if (authUid && requestedUserId && requestedUserId !== authUid) {
         const safetyFilters = await fetchBlockedAndMutedIds(supabase, authUid);
-        const blocked = safetyFilters.blockedIds.includes(requestedUserId);
         if (!mountedRef.current) return;
+        if (safetyFilters.error) {
+          setError(`Unable to verify safety filters: ${safetyFilters.error}`);
+          setUserPosts([]);
+          setUserReels([]);
+          setUserProducts([]);
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+        const blocked = safetyFilters.blockedIds.includes(requestedUserId);
         setIsBlockedProfile(blocked);
         if (blocked) {
           const { data: myBlock } = await supabase

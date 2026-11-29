@@ -78,6 +78,7 @@ export function FeedsScreen({ navigation }: any) {
   const [submittingComment, setSubmittingComment] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -91,6 +92,14 @@ export function FeedsScreen({ navigation }: any) {
       setCurrentUserId(signedInUserId);
 
       const safetyFilters = await fetchBlockedAndMutedIds(supabase, signedInUserId);
+      if (safetyFilters.error) {
+        setSafetyFilterError(
+          `Safety filters could not be loaded (${safetyFilters.error}). Feed items are paused until block & mute preferences are verified.`
+        );
+        setPosts([]);
+        return;
+      }
+      setSafetyFilterError(null);
       const excludedSet = buildExcludedAuthorIdSet(
         safetyFilters.blockedIds,
         safetyFilters.mutedIds
@@ -496,6 +505,25 @@ export function FeedsScreen({ navigation }: any) {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={TOKENS.teal} />
         }
       >
+        {safetyFilterError ? (
+          <View style={styles.safetyErrorBanner}>
+            <Ionicons name="alert-circle-outline" size={18} color={TOKENS.danger} />
+            <Text style={styles.safetyErrorText}>{safetyFilterError}</Text>
+            <TouchableOpacity
+              style={styles.safetyRetryBtn}
+              onPress={() => {
+                setLoading(true);
+                fetchFeedPosts();
+              }}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading safety filters"
+            >
+              <Text style={styles.safetyRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {loading && !refreshing ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={TOKENS.teal} />
@@ -1201,5 +1229,36 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  safetyErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: TOKENS.danger,
+  },
+  safetyErrorText: {
+    flex: 1,
+    color: TOKENS.textPrimary,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  safetyRetryBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyRetryText: {
+    color: TOKENS.actionText,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

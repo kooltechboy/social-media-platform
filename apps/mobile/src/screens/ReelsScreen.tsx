@@ -131,6 +131,7 @@ export function ReelsScreen({ navigation, route }: any = {}) {
   const [newComment, setNewComment] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const excludedAuthorIdsRef = useRef<Set<string>>(new Set());
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -144,6 +145,10 @@ export function ReelsScreen({ navigation, route }: any = {}) {
       setFilterSoundTitle(route.params.soundTitle || null);
     }
   }, [route?.params?.soundId, route?.params?.soundTitle]);
+
+  useEffect(() => {
+    excludedAuthorIdsRef.current = excludedAuthorIds;
+  }, [excludedAuthorIds]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -179,6 +184,13 @@ export function ReelsScreen({ navigation, route }: any = {}) {
         if (!followRes.error && followRes.data) {
           followingIds = followRes.data.map((row: any) => String(row.following_id));
         }
+        if (safetyFilters.error) {
+          if (!isMountedRef.current) return;
+          setReels([]);
+          setCurrentlyPlayingId(null);
+          setErrorMessage(`Unable to verify safety filters: ${safetyFilters.error}`);
+          return;
+        }
         excludedSet = buildExcludedAuthorIdSet(
           safetyFilters.blockedIds,
           safetyFilters.mutedIds
@@ -186,6 +198,7 @@ export function ReelsScreen({ navigation, route }: any = {}) {
       }
       if (!isMountedRef.current) return;
       setFollowedCreatorIds(new Set(followingIds));
+      excludedAuthorIdsRef.current = excludedSet;
       setExcludedAuthorIds(excludedSet);
 
       if (activeTab === 'following' && (!userId || followingIds.length === 0)) {
@@ -589,7 +602,7 @@ export function ReelsScreen({ navigation, route }: any = {}) {
           created_at: c.created_at,
           profiles: firstRelation(c.profiles),
         }))
-        .filter((c) => !excludedAuthorIds.has(c.author_id));
+        .filter((c) => !excludedAuthorIdsRef.current.has(c.author_id));
       setComments(mapped);
     } catch (err: any) {
       if (isMountedRef.current) {

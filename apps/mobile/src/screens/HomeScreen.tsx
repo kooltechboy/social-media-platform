@@ -146,6 +146,7 @@ export function HomeScreen({ navigation }: any) {
   const [postingComment, setPostingComment] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -159,6 +160,15 @@ export function HomeScreen({ navigation }: any) {
       setCurrentUserId(signedInUserId);
 
       const safetyFilters = await fetchBlockedAndMutedIds(supabase, signedInUserId);
+      if (safetyFilters.error) {
+        setSafetyFilterError(
+          `Safety filters could not be loaded (${safetyFilters.error}). Feed items are paused until block & mute preferences are verified.`
+        );
+        setPosts([]);
+        setReels([]);
+        return;
+      }
+      setSafetyFilterError(null);
       const excludedSet = buildExcludedAuthorIdSet(
         safetyFilters.blockedIds,
         safetyFilters.mutedIds
@@ -658,6 +668,25 @@ export function HomeScreen({ navigation }: any) {
         </View>
 
         {/* 2. Executive Mobile Composer Card */}
+        {safetyFilterError ? (
+          <View style={styles.safetyErrorBanner}>
+            <Ionicons name="alert-circle-outline" size={18} color={TOKENS.danger} />
+            <Text style={styles.safetyErrorText}>{safetyFilterError}</Text>
+            <TouchableOpacity
+              style={styles.safetyRetryBtn}
+              onPress={() => {
+                setLoading(true);
+                fetchDiscoveryData(feedMode);
+              }}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading safety filters"
+            >
+              <Text style={styles.safetyRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <View style={styles.composerCard}>
           <View style={styles.composerTopRow}>
             <View style={styles.composerAvatar}>
@@ -1881,5 +1910,37 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  safetyErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 14,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: TOKENS.danger,
+  },
+  safetyErrorText: {
+    flex: 1,
+    color: TOKENS.textPrimary,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  safetyRetryBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyRetryText: {
+    color: TOKENS.actionText,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });
