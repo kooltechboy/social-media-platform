@@ -8,6 +8,7 @@ export type Table =
   | 'communities' | 'community_members' | 'community_roles'
   | 'notifications' | 'notification_preferences' | 'user_push_subscriptions' | 'analytics_events' | 'feature_flags'
   | 'reports' | 'moderation_cases' | 'moderation_actions' | 'risk_scores'
+  | 'blocked_media_hashes' | 'csam_incident_reports'
   | 'conversations' | 'conversation_members' | 'messages' | 'message_attachments' | 'message_receipts' | 'message_reactions' | 'message_requests'
   | 'stories' | 'story_views' | 'videos' | 'video_views' | 'creator_accounts' | 'subscriptions'
   | 'livestreams' | 'live_messages' | 'live_gifts' | 'live_moderators' | 'live_replays' | 'live_viewers' | 'livestream_products'
