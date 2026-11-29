@@ -252,11 +252,12 @@ describe('Sub-Project 2: Simplified Mainstream Posting Experience', () => {
       avatarUrl: undefined,
     };
 
-    // Seed profile with country IDs to ensure createPostAction never silently infers them
+    // Seed profile with country IDs to ensure publish actions never silently infer them
     getTable('profiles').push({
       id: AUTHOR_ID,
       username: 'author_user',
       display_name: 'Author User',
+      country_id: PROFILE_COUNTRY_ID,
       current_country_id: PROFILE_COUNTRY_ID,
       origin_country_id: PROFILE_COUNTRY_ID,
       is_verified: true,
@@ -336,6 +337,106 @@ describe('Sub-Project 2: Simplified Mainstream Posting Experience', () => {
         community_id: null,
       });
       expect(result.post?.countryId).toBe(EXPLICIT_COUNTRY_ID);
+    });
+  });
+
+  describe('Privacy-safe server defaults (publishShortAction & publishReelAction)', () => {
+    it('publishShortAction sets companion post country_id=null and never queries profiles for country inference when countryId is omitted', async () => {
+      const { publishShortAction } = await import('../../apps/web/src/lib/media/short-actions');
+      const formData = new FormData();
+      formData.set('title', 'Island Sunset Short');
+      formData.set('storagePath', 'shorts/island-sunset.mp4');
+
+      const result = await publishShortAction(formData);
+
+      expect(result.success).toBe(true);
+      const videos = getTable('videos');
+      expect(videos).toHaveLength(1);
+      expect(videos[0]).toMatchObject({
+        creator_id: AUTHOR_ID,
+        video_kind: 'short',
+        country_id: null,
+      });
+
+      const posts = getTable('posts');
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toMatchObject({
+        author_id: AUTHOR_ID,
+        country_id: null,
+      });
+
+      const profileCountryQueries = mockState.tableCalls.filter(
+        (call) =>
+          call.table === 'profiles' &&
+          call.op === 'select' &&
+          (call.cols?.includes('country_id') ||
+            call.cols?.includes('current_country_id') ||
+            call.cols?.includes('origin_country_id'))
+      );
+      expect(profileCountryQueries).toHaveLength(0);
+    });
+
+    it('publishShortAction honors explicit countryId on both video and companion post', async () => {
+      const { publishShortAction } = await import('../../apps/web/src/lib/media/short-actions');
+      const formData = new FormData();
+      formData.set('title', 'Scoped Short');
+      formData.set('storagePath', 'shorts/scoped.mp4');
+      formData.set('countryId', EXPLICIT_COUNTRY_ID);
+
+      const result = await publishShortAction(formData);
+
+      expect(result.success).toBe(true);
+      expect(getTable('videos')[0].country_id).toBe(EXPLICIT_COUNTRY_ID);
+      expect(getTable('posts')[0].country_id).toBe(EXPLICIT_COUNTRY_ID);
+    });
+
+    it('publishReelAction sets companion post country_id=null and never queries profiles for country inference when countryId is omitted', async () => {
+      const { publishReelAction } = await import('../../apps/web/src/lib/media/reel-actions');
+      const formData = new FormData();
+      formData.set('title', 'Steelpan Groove Reel');
+      formData.set('storagePath', 'reels/steelpan.mp4');
+
+      const result = await publishReelAction(formData);
+
+      expect(result.success).toBe(true);
+      const videos = getTable('videos');
+      expect(videos).toHaveLength(1);
+      expect(videos[0]).toMatchObject({
+        creator_id: AUTHOR_ID,
+        video_kind: 'reel',
+        country_id: null,
+      });
+
+      const posts = getTable('posts');
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toMatchObject({
+        author_id: AUTHOR_ID,
+        country_id: null,
+      });
+
+      const profileCountryQueries = mockState.tableCalls.filter(
+        (call) =>
+          call.table === 'profiles' &&
+          call.op === 'select' &&
+          (call.cols?.includes('country_id') ||
+            call.cols?.includes('current_country_id') ||
+            call.cols?.includes('origin_country_id'))
+      );
+      expect(profileCountryQueries).toHaveLength(0);
+    });
+
+    it('publishReelAction honors explicit countryId on both video and companion post without shadowing', async () => {
+      const { publishReelAction } = await import('../../apps/web/src/lib/media/reel-actions');
+      const formData = new FormData();
+      formData.set('title', 'Scoped Reel');
+      formData.set('storagePath', 'reels/scoped.mp4');
+      formData.set('countryId', EXPLICIT_COUNTRY_ID);
+
+      const result = await publishReelAction(formData);
+
+      expect(result.success).toBe(true);
+      expect(getTable('videos')[0].country_id).toBe(EXPLICIT_COUNTRY_ID);
+      expect(getTable('posts')[0].country_id).toBe(EXPLICIT_COUNTRY_ID);
     });
   });
 

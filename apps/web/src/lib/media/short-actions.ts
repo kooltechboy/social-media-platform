@@ -166,14 +166,7 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
 
   // Synchronize companion post in feed for discoverability
   try {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('country_id, current_country_id, origin_country_id')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const postCountryId = countryId || profile?.country_id || profile?.current_country_id || profile?.origin_country_id || null;
-
+    // Privacy by default (AGENTS.md Rule #8): country_id stays null unless explicitly provided.
     await supabase.from('posts').insert({
       author_id: user.id,
       page_id: validatedPageId,
@@ -183,7 +176,7 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
       visibility: visibility === 'subscribers' ? 'followers' : (visibility as any),
       media_urls: [storagePath],
       cultural_tags: ['short', 'reel', 'caribbean_creators', category],
-      country_id: postCountryId,
+      country_id: countryId || null,
       ...(holdShortForReview ? { is_hidden: true } : {}),
     });
   } catch (postSyncErr) {

@@ -45,14 +45,16 @@ describe('Composer Draft Lifecycle Manager', () => {
   it('persists and retrieves meaningful draft', () => {
     saveComposerDraft({
       content: 'Vibing in Port of Spain 🇹🇹',
-      audience: 'everyone',
+      mode: 'text',
+      isReel: false,
     });
 
     expect(hasRecoverableDraft()).toBe(true);
     const draft = getComposerDraft();
     expect(draft).not.toBeNull();
     expect(draft?.content).toBe('Vibing in Port of Spain 🇹🇹');
-    expect(draft?.audience).toBe('everyone');
+    expect(draft?.mode).toBe('text');
+    expect(draft?.isReel).toBe(false);
     expect(typeof draft?.updatedAt).toBe('number');
   });
 

@@ -75,7 +75,7 @@ Posting on TUKUBI currently introduces unnecessary friction compared to mainstre
 - **`apps/mobile/src/screens/CreateScreen.tsx`:**
   - Remove `useTerritories`, `country` state, the horizontal scrolling `Location / Territory` chip selector, and the separate `Topics & Tags` `TextInput`.
   - Keep the streamlined Midnight Reef composer: multi-line text input, photo picker (`uploadMedia` via `media-quarantine`), UGC Terms & `screenMobilePublishText` safety gate, and `Post` button.
-  - Extract inline `#hashtags` (`TRIMMED_CONTENT.match(/#([\p{L}\p{N}_]{1,60})/gu)`) cleanly for `cultural_tags` and insert `location_name: null`.
+  - Extract inline `#hashtags` (`TRIMMED_CONTENT.match(/#([A-Za-z0-9_\u00C0-\u024F]{1,60})/g)`, Hermes-safe Latin+accented subset matching `CreateScreen.tsx:27`) cleanly for `cultural_tags` and insert `location_name: null`.
 
 ### 3.4 Server Action Defaults & Privacy (`apps/web/src/lib/social/actions.ts`)
 - Remove lines `422-432` in `createPostAction` that query `profiles.current_country_id` and `origin_country_id` when `country_id` is omitted. If `country_id` is not explicitly submitted, insert `country_id: null`.
@@ -98,6 +98,6 @@ Posting on TUKUBI currently introduces unnecessary friction compared to mainstre
     5. Mobile `CreateScreen` parses inline `#hashtags` cleanly without separate `Topics & Tags` or `Location / Territory` inputs.
 - **Definition of Done Gates:**
   - `pnpm.cmd run typecheck` (`31/31` packages green)
-  - `pnpm.cmd run test:unit` (all suites pass cleanly, excluding known pre-existing `ENGINEERING_CHANGELOG.md` SpotPay gate)
+  - `pnpm.cmd run test:unit` (all suites pass cleanly, excluding the pre-existing `ENGINEERING_CHANGELOG.md` prohibited-reference gate)
   - `node scripts/audit-zero-mock.js` (0 violations)
 - **Rollback Plan:** Pure UI + Server Action simplification with zero schema migrations; `git revert` restores prior selectors immediately if needed.

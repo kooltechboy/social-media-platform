@@ -17,7 +17,7 @@
 - **Creator Exclusives Only:** On creator media modals (`CreateShortModal`, `CreateReelModal`, `LiveHostStudio`), replace 3-way `Public / Followers / Subscribers` pickers with a single compact `"Subscribers Only"` toggle (`aria-pressed`, `min-h-[44px]`), defaulting to `false` (`'public'`).
 - **Privacy by Default (`AGENTS.md` Rule #8):** `createPostAction` MUST NOT query `profiles.current_country_id` or `origin_country_id` when `country_id` is omitted; `country_id` defaults to `null` unless explicitly provided.
 - **No Lockfile/Package Churn:** Do NOT add dependencies or modify `package.json` / `pnpm-lock.yaml`.
-- **Definition of Done:** `pnpm.cmd run typecheck` (`31/31` packages green), targeted + full `pnpm.cmd run test:unit` green (excluding the pre-existing `ENGINEERING_CHANGELOG.md` SpotPay gate hit), and `node scripts/audit-zero-mock.js` green.
+- **Definition of Done:** `pnpm.cmd run typecheck` (`31/31` packages green), targeted + full `pnpm.cmd run test:unit` green (excluding the pre-existing `ENGINEERING_CHANGELOG.md` prohibited-reference gate hit), and `node scripts/audit-zero-mock.js` green.
 
 ---
 
@@ -57,7 +57,7 @@ Expected: FAIL because `createPostAction` still queries `profiles.current_countr
 
 - [ ] **Step 4: Run focused tests (GREEN)**
 
-Run: `pnpm.cmd exec vitest run tests/unit/simplified-posting-experience.test.ts tests/unit/composer-posting-reliability.test.ts tests/unit/post-composer-reliability.test.ts tests/unit/composer-draft-manager.test.ts tests/unit/publishing-draft-lifecycle.test.ts`
+Run: `pnpm.cmd exec vitest run tests/unit/simplified-posting-experience.test.ts tests/unit/composer-posting-reliability.test.ts tests/unit/post-composer-reliability.test.ts tests/composer-draft-manager.test.ts tests/unit/publishing-draft-lifecycle.test.ts`
 Expected: ALL 5 suites PASS.
 
 - [ ] **Step 5: Commit Task 1**
@@ -157,10 +157,10 @@ Verify with `Select-String` across `apps/` and `packages/` that zero creation UI
 
 - [ ] **Step 4: Run Full Verification Gates (All Post-Final-Edit)**
 
-1. `pnpm.cmd exec vitest run tests/unit/simplified-posting-experience.test.ts tests/unit/composer-posting-reliability.test.ts tests/unit/post-composer-reliability.test.ts tests/unit/composer-draft-manager.test.ts tests/unit/publishing-draft-lifecycle.test.ts tests/unit/mobile-ugc-safety-compliance.test.ts tests/unit/mobile-hardening.test.ts tests/unit/mobile-screen-parity.test.ts tests/unit/moderation-actions-and-appeals.test.ts tests/unit/feed-2.0-mobile-first-architecture.test.ts`
+1. `pnpm.cmd exec vitest run tests/unit/simplified-posting-experience.test.ts tests/unit/composer-posting-reliability.test.ts tests/unit/post-composer-reliability.test.ts tests/composer-draft-manager.test.ts tests/unit/publishing-draft-lifecycle.test.ts tests/unit/mobile-ugc-safety-compliance.test.ts tests/unit/mobile-hardening.test.ts tests/unit/mobile-screen-parity.test.ts tests/unit/moderation-actions-and-appeals.test.ts tests/unit/feed-2.0-mobile-first-architecture.test.ts`
 2. `pnpm.cmd run typecheck` (`31/31` packages must exit 0)
 3. `node scripts/audit-zero-mock.js`
-4. `pnpm.cmd run test:unit` (verify all suites except the known pre-existing `ENGINEERING_CHANGELOG.md` SpotPay gate pass)
+4. `pnpm.cmd run test:unit` (verify all suites except the known pre-existing `ENGINEERING_CHANGELOG.md` prohibited-reference gate pass)
 5. `pnpm.cmd run check:prohibited` (verify zero new violations)
 
 - [ ] **Step 5: Commit Task 3**

@@ -310,23 +310,16 @@ export async function publishReelAction(formData: FormData): Promise<ReelActionR
     }
   }
 
-  // Resolve author profile country for post synchronization
+  // Synchronize companion post in feed for discoverability
   try {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('country_id, current_country_id, origin_country_id')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const countryId = profile?.country_id || profile?.current_country_id || profile?.origin_country_id || null;
-
+    // Privacy by default (AGENTS.md Rule #8): country_id stays null unless explicitly provided.
     await supabase.from('posts').insert({
       author_id: user.id,
       content: finalTitle,
       visibility: visibility === 'subscribers' ? 'followers' : (visibility as any),
       media_urls: [storagePath],
       cultural_tags: ['reel', 'caribbean_creators'],
-      country_id: countryId,
+      country_id: countryId || null,
       ...(holdReelForReview ? { is_hidden: true } : {}),
     });
   } catch (postSyncErr) {
