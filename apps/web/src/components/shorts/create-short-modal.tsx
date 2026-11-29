@@ -22,6 +22,7 @@ import {
 import { CARIBBEAN_SOUNDS, type CaribbeanSound } from '../../lib/constants/caribbean-sounds';
 import { publishShortAction, fetchUserManagedPagesAction } from '../../lib/media/short-actions';
 import { createSupabaseBrowserClient } from '../../lib/supabase/browser';
+import { uploadViaQuarantine } from '../../lib/media/quarantine-upload';
 import { TukubiCreationStudio, type CreationStudioHandoffPayload } from '../media/creation';
 
 interface ManagedPage {
@@ -180,26 +181,14 @@ export default function CreateShortModal({
       const supabase = createSupabaseBrowserClient();
       if (!supabase) throw new Error('Storage client is unavailable.');
 
-      const fileExt = videoFile.name.split('.').pop() || 'mp4';
-      const cleanName = videoFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const effectiveUid = user?.id || 'anonymous';
-      const filePath = `${effectiveUid}/shorts/${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanName}.${fileExt}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('post-media')
-        .upload(filePath, videoFile, {
-          cacheControl: '3600',
-          upsert: false,
-        });
-
-      if (uploadError) {
-        throw new Error(`Short video upload failed: ${uploadError.message}`);
-      }
-
-      const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(filePath);
-      if (!pubData || !pubData.publicUrl) {
-        throw new Error('Failed to resolve public URL for uploaded video.');
-      }
+      const scanResult = await uploadViaQuarantine(supabase, videoFile, {
+        targetBucket: 'post-media',
+        surface: 'reel',
+        mediaKind: 'video',
+        userId: user?.id,
+        folder: 'shorts',
+        onStatusChange: setUploadProgress,
+      });
 
       setUploadProgress('Publishing Short across the TUKUBI Caribbean Network...');
 
@@ -208,7 +197,7 @@ export default function CreateShortModal({
       formData.set('description', description.trim());
       formData.set('visibility', visibility);
       formData.set('category', category);
-      formData.set('storagePath', pubData.publicUrl);
+      formData.set('storagePath', scanResult.url);
       if (selectedCountry) {
         formData.set('locationTag', selectedCountry);
       }

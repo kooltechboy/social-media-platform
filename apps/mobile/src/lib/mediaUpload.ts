@@ -4,18 +4,80 @@ export interface UploadResult {
   url: string;
   path: string;
   error?: string | null;
+  status?: 'ready' | 'quarantined_review' | 'rejected';
+  assetId?: string;
 }
 
+export type MobileTargetBucket =
+  | 'post-media'
+  | 'story-media'
+  | 'avatars'
+  | 'product-images'
+  | 'community-banners'
+  | 'podcast-audio'
+  | 'podcast-video'
+  | 'caribbean-sounds'
+  | 'live-replays'
+  | 'page-media';
+
+export type MobileUploadSurface =
+  | 'post'
+  | 'story'
+  | 'reel'
+  | 'long_form'
+  | 'podcast'
+  | 'live_replay'
+  | 'message'
+  | 'product'
+  | 'avatar'
+  | 'banner';
+
 export interface MediaUploadOptions {
-  bucket?: 'post-media' | 'caribbean-sounds' | 'live-replays';
+  bucket?: MobileTargetBucket;
+  surface?: MobileUploadSurface;
+  mediaKind?: 'image' | 'video' | 'audio';
   folder?: string;
   contentType?: string;
   maxSizeMB?: number;
+  apiBaseUrl?: string;
+}
+
+function inferSurfaceForBucket(bucket: MobileTargetBucket): MobileUploadSurface {
+  switch (bucket) {
+    case 'story-media':
+      return 'story';
+    case 'avatars':
+      return 'avatar';
+    case 'product-images':
+      return 'product';
+    case 'community-banners':
+      return 'banner';
+    case 'podcast-audio':
+    case 'podcast-video':
+    case 'caribbean-sounds':
+      return 'podcast';
+    case 'live-replays':
+      return 'live_replay';
+    default:
+      return 'post';
+  }
+}
+
+function resolveApiBaseUrl(explicitBaseUrl?: string): string {
+  const raw =
+    explicitBaseUrl ||
+    process.env.EXPO_PUBLIC_API_URL ||
+    process.env.EXPO_PUBLIC_WEB_URL ||
+    process.env.EXPO_PUBLIC_APP_URL ||
+    'https://tukubi.com';
+  return raw.trim().replace(/\/+$/, '');
 }
 
 /**
- * Uploads a media file or blob to Supabase Storage.
- * Handles both web/PWA Blob/File and base64/ArrayBuffer data.
+ * Uploads a media file or blob into the private 'media-quarantine' storage bucket and
+ * scans it via POST /api/v1/media/scan before returning a public URL.
+ * Fails closed: never falls back to direct public bucket uploads if scanning rejects,
+ * quarantines, or errors.
  */
 export async function uploadMedia(
   fileOrBlob: Blob | File | ArrayBuffer,
@@ -30,36 +92,117 @@ export async function uploadMedia(
   } = options;
 
   try {
-    const { data: { user } } = await supabase.auth.getUser();
-    const userId = user?.id || 'anon';
-    const timestamp = Date.now();
-    const cleanFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const storagePath = `${userId}/${folder}/${timestamp}_${cleanFileName}`;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const session = sessionData?.session;
+    const userId = session?.user?.id;
+    const accessToken = session?.access_token;
 
-    const { data, error } = await supabase.storage
-      .from(bucket)
-      .upload(storagePath, fileOrBlob, {
+    if (!userId || !accessToken) {
+      return { url: '', path: '', error: 'Sign in required before uploading media.' };
+    }
+
+    const byteSize =
+      fileOrBlob instanceof ArrayBuffer
+        ? fileOrBlob.byteLength
+        : typeof (fileOrBlob as Blob)?.size === 'number'
+          ? (fileOrBlob as Blob).size
+          : 0;
+    if (byteSize > maxSizeMB * 1024 * 1024) {
+      return { url: '', path: '', error: `File exceeds the ${maxSizeMB}MB size limit.` };
+    }
+
+    const timestamp = Date.now();
+    const cleanFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `upload_${timestamp}.bin`;
+    const cleanFolder = folder
+      .split('/')
+      .map((seg) => seg.trim())
+      .filter((seg) => seg && seg !== '.' && seg !== '..')
+      .join('/');
+    const quarantinePath = cleanFolder
+      ? `${userId}/${cleanFolder}/${timestamp}_${cleanFileName}`
+      : `${userId}/${timestamp}_${cleanFileName}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('media-quarantine')
+      .upload(quarantinePath, fileOrBlob, {
         contentType,
         upsert: false,
       });
 
-    if (error) {
-      console.warn('[uploadMedia] Storage error:', error.message);
-      return { url: '', path: '', error: error.message };
+    if (uploadError) {
+      console.warn('[uploadMedia] Quarantine storage error:', uploadError.message);
+      return { url: '', path: '', error: uploadError.message };
     }
 
-    const { data: publicUrlData } = supabase.storage
-      .from(bucket)
-      .getPublicUrl(data.path);
+    const normalizedMime = contentType.toLowerCase().split(';')[0].trim();
+    const mediaKind =
+      options.mediaKind ||
+      (normalizedMime.startsWith('video/')
+        ? 'video'
+        : normalizedMime.startsWith('audio/')
+          ? 'audio'
+          : 'image');
+    const surface = options.surface || inferSurfaceForBucket(bucket);
+    const apiBaseUrl = resolveApiBaseUrl(options.apiBaseUrl);
+
+    const scanRes = await fetch(`${apiBaseUrl}/api/v1/media/scan`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        quarantinePath,
+        targetBucket: bucket,
+        surface,
+        mediaKind,
+        mimeType: normalizedMime || 'image/jpeg',
+        originalFileName: fileName,
+      }),
+    });
+
+    let payload: any = null;
+    try {
+      payload = await scanRes.json();
+    } catch {
+      payload = null;
+    }
+
+    if (payload?.status === 'quarantined_review') {
+      return {
+        url: '',
+        path: '',
+        error: payload.message || 'Your upload is held for safety review before publishing.',
+        status: 'quarantined_review',
+        assetId: payload.assetId,
+      };
+    }
+
+    if (!scanRes.ok || payload?.status !== 'ready' || !payload?.url) {
+      return {
+        url: '',
+        path: '',
+        error:
+          payload?.error ||
+          payload?.message ||
+          (scanRes.status === 422
+            ? 'Upload violates Tukubi Safety Policies.'
+            : `Media safety scan failed (${scanRes.status}).`),
+        status: 'rejected',
+        assetId: payload?.assetId,
+      };
+    }
 
     return {
-      url: publicUrlData.publicUrl,
-      path: data.path,
+      url: payload.url,
+      path: payload.path || quarantinePath,
       error: null,
+      status: 'ready',
+      assetId: payload.assetId,
     };
   } catch (err: any) {
     console.warn('[uploadMedia] Exception:', err);
-    return { url: '', path: '', error: err.message || 'Upload failed' };
+    return { url: '', path: '', error: err?.message || 'Upload failed' };
   }
 }
 
@@ -67,9 +210,8 @@ export async function uploadMedia(
  * Converts a base64 string to an ArrayBuffer for binary upload
  */
 export function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  const binaryString = typeof atob !== 'undefined'
-    ? atob(base64)
-    : Buffer.from(base64, 'base64').toString('binary');
+  const binaryString =
+    typeof atob !== 'undefined' ? atob(base64) : Buffer.from(base64, 'base64').toString('binary');
   const len = binaryString.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
@@ -91,4 +233,3 @@ export function resolveReelMediaUrl(pathOrUrl?: string | null, bucket: string = 
   }
   return supabase.storage.from(bucket).getPublicUrl(trimmed).data.publicUrl;
 }
-

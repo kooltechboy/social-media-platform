@@ -31,6 +31,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '../lib/supabase/browser';
+import { uploadViaQuarantine } from '../lib/media/quarantine-upload';
 import {
   sendMessageAction,
   editMessageAction,
@@ -547,33 +548,26 @@ export default function MessageThread({
     });
   }
 
-  // Handle file attachment upload (images, videos)
+  // Handle file attachment upload (images, videos) via safety quarantine
   async function handleAttachmentSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setState({ error: null });
     setIsUploadingMedia(true);
     try {
       const supabase = createSupabaseBrowserClient();
       if (!supabase) throw new Error('Database service unavailable');
 
       const isVideo = file.type.startsWith('video/');
-      const rawExt = file.name.split('.').pop() || (isVideo ? 'mp4' : 'jpg');
-      const cleanExt = rawExt.toLowerCase();
-      const storagePath = `chat-media/${currentUserId}/${conversationId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${cleanExt}`;
-
-      const { error: uploadErr } = await supabase.storage
-        .from('post-media')
-        .upload(storagePath, file, {
-          contentType: file.type,
-          upsert: false,
-        });
-
-      if (uploadErr) throw uploadErr;
-
-      const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(storagePath);
-      const publicUrl = pubData?.publicUrl;
-      if (!publicUrl) throw new Error('Failed to resolve uploaded media URL');
+      const scanResult = await uploadViaQuarantine(supabase, file, {
+        targetBucket: 'post-media',
+        surface: 'message',
+        mediaKind: isVideo ? 'video' : 'image',
+        userId: currentUserId,
+        folder: `chat-media/${conversationId}`,
+      });
+      const publicUrl = scanResult.url;
 
       const clientMsgId = generateClientMessageId();
       const mediaBody = isVideo ? '[Video]' : '[Photo]';
@@ -1095,6 +1089,24 @@ export default function MessageThread({
             compact
             onRemove={() => setIsDismissedPreview(true)}
           />
+        </div>
+      )}
+
+      {/* Safety / Upload Error Banner */}
+      {state.error && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 border-t border-rose-500/30 bg-rose-950/70 text-rose-200 text-xs font-semibold flex items-center justify-between gap-2 animate-fadeIn"
+        >
+          <span>{state.error}</span>
+          <button
+            type="button"
+            onClick={() => setState({ error: null })}
+            aria-label="Dismiss message error"
+            className="p-1 rounded-lg hover:bg-white/10 text-rose-200/80 hover:text-white transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

@@ -51,6 +51,7 @@ import {
   isRetryableError,
 } from '../lib/social/posting-state-machine';
 import { createSupabaseBrowserClient } from '../lib/supabase/browser';
+import { uploadViaQuarantine, QuarantineUploadError } from '../lib/media/quarantine-upload';
 import { useTranslation } from '@caribbean/localization';
 import { generateCreatorContentPlan } from '@caribbean/ai';
 import { TukubiCreationStudio, type CreationStudioHandoffPayload } from './media/creation';
@@ -898,8 +899,7 @@ export default function UniversalComposer({
     }
   }
 
-  // Upload files to Supabase 'post-media' bucket
-  // Upload files to Supabase 'post-media' bucket
+  // Upload files through private safety quarantine + /api/v1/media/scan
   async function uploadMediaFiles(): Promise<string[]> {
     if (mediaList.length === 0) return [];
     const supabase = createSupabaseBrowserClient();
@@ -925,66 +925,28 @@ export default function UniversalComposer({
         continue;
       }
       if (!item.file) {
-        // Skip items without a local file or pre-uploaded URL
         continue;
       }
       setUploadProgressText(`Uploading media ${i + 1} of ${mediaList.length}...`);
 
-      if (supabase) {
-        try {
-          const fileName = item.file.name || `media_${Date.now()}.${item.type === 'video' ? 'mp4' : 'jpg'}`;
-          const rawExt = fileName.split('.').pop() || (item.type === 'video' ? 'mp4' : 'jpg');
-          const fileExt = rawExt.toLowerCase();
-          const cleanBase = fileName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
-          const filePath = `${effectiveUserId}/${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${cleanBase}.${fileExt}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('post-media')
-            .upload(filePath, item.file, {
-              cacheControl: '31536000, immutable',
-              contentType: item.file.type || (item.type === 'video' ? 'video/mp4' : 'image/jpeg'),
-              upsert: false,
-            });
-
-          if (uploadError) {
-            throw new Error(`Media upload failed: ${uploadError.message}`);
-          }
-
-          const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(filePath);
-          if (pubData && pubData.publicUrl) {
-            uploadedUrls.push(pubData.publicUrl);
-            item.uploadedUrl = pubData.publicUrl;
-          } else {
-            throw new Error('Failed to resolve public URL for uploaded media.');
-          }
-
-          // For videos with posterBlob, also upload the poster to post-media bucket (with .jpg extension) and record posterUrl
-          if (item.type === 'video' && item.posterBlob) {
-            try {
-              const posterPath = `${effectiveUserId}/${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${cleanBase}_poster.jpg`;
-              const { error: posterError } = await supabase.storage
-                .from('post-media')
-                .upload(posterPath, item.posterBlob, {
-                  cacheControl: '31536000, immutable',
-                  contentType: 'image/jpeg',
-                  upsert: false,
-                });
-
-              if (!posterError) {
-                const { data: posterData } = supabase.storage.from('post-media').getPublicUrl(posterPath);
-                if (posterData?.publicUrl) {
-                  item.posterUrl = posterData.publicUrl;
-                }
-              }
-            } catch (pErr) {
-              console.warn('[UniversalComposer] Poster upload error:', pErr);
-            }
-          }
-        } catch (err) {
-          throw err instanceof Error ? err : new Error('Storage media upload failed.');
-        }
-      } else {
+      if (!supabase) {
         throw new Error('Storage client is unavailable.');
+      }
+
+      const scanResult = await uploadViaQuarantine(supabase, item.file, {
+        targetBucket: 'post-media',
+        surface: isReel || mode === 'reel' ? 'reel' : 'post',
+        mediaKind: item.type,
+        userId: effectiveUserId,
+        posterBlob: item.type === 'video' ? item.posterBlob : undefined,
+        onStatusChange: (statusText) =>
+          setUploadProgressText(`Media ${i + 1} of ${mediaList.length}: ${statusText}`),
+      });
+
+      uploadedUrls.push(scanResult.url);
+      item.uploadedUrl = scanResult.url;
+      if (scanResult.posterUrl) {
+        item.posterUrl = scanResult.posterUrl;
       }
     }
 
@@ -1287,6 +1249,22 @@ export default function UniversalComposer({
       if (onPostCreated) onPostCreated(result.post);
       router.refresh();
     } catch (err: any) {
+      if (
+        err instanceof QuarantineUploadError &&
+        (err.status === 'quarantined_review' || err.status === 'rejected')
+      ) {
+        setFailureInfo({
+          correlationId,
+          friendlyMessage: err.message,
+          technicalDetails: err.message,
+          isRetryable: false,
+          failedStep: 'media_upload',
+          timestamp: Date.now(),
+        });
+        setErrorMessage(err.message);
+        setPostingState('failed');
+        return;
+      }
       const friendly = formatFriendlyErrorMessage(err, correlationId);
       setFailureInfo({
         correlationId,

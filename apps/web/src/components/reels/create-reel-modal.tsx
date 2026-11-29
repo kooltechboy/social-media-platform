@@ -20,6 +20,7 @@ import {
 import { CARIBBEAN_SOUNDS, type CaribbeanSound } from '../../lib/constants/caribbean-sounds';
 import { publishReelAction } from '../../lib/media/reel-actions';
 import { createSupabaseBrowserClient } from '../../lib/supabase/browser';
+import { uploadViaQuarantine } from '../../lib/media/quarantine-upload';
 import { TukubiCreationStudio, type CreationStudioHandoffPayload } from '../media/creation';
 
 interface CreateReelModalProps {
@@ -106,33 +107,21 @@ export default function CreateReelModal({
       const supabase = createSupabaseBrowserClient();
       if (!supabase) throw new Error('Storage client is unavailable.');
 
-      const fileExt = videoFile.name.split('.').pop() || 'mp4';
-      const cleanName = videoFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const effectiveUid = user?.id || 'anonymous';
-      const filePath = `${effectiveUid}/reels/${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanName}.${fileExt}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('post-media')
-        .upload(filePath, videoFile, {
-          cacheControl: '3600',
-          upsert: false,
-        });
-
-      if (uploadError) {
-        throw new Error(`Reel upload failed: ${uploadError.message}`);
-      }
-
-      const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(filePath);
-      if (!pubData || !pubData.publicUrl) {
-        throw new Error('Failed to resolve public URL for uploaded reel video.');
-      }
+      const scanResult = await uploadViaQuarantine(supabase, videoFile, {
+        targetBucket: 'post-media',
+        surface: 'reel',
+        mediaKind: 'video',
+        userId: user?.id,
+        folder: 'reels',
+        onStatusChange: setUploadProgress,
+      });
 
       setUploadProgress('Publishing Reel across the Caribbean network...');
 
       const formData = new FormData();
       formData.set('title', title.trim());
       formData.set('visibility', visibility);
-      formData.set('storagePath', pubData.publicUrl);
+      formData.set('storagePath', scanResult.url);
       if (selectedSound) {
         formData.set('soundId', selectedSound.id);
         formData.set('soundTitle', `${selectedSound.title} — ${selectedSound.artist}`);

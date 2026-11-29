@@ -4,6 +4,7 @@ import React, { useState, useRef, useTransition, useEffect } from 'react';
 import { Camera, Video, Type, BarChart2, MessageCircle, MapPin, Tag, Link as LinkIcon, Clock, X, Image as ImageIcon, Send, Music, Trash2 } from 'lucide-react';
 import { createStoryAction } from '../../lib/social/actions';
 import { createSupabaseBrowserClient } from '../../lib/supabase/browser';
+import { uploadViaQuarantine } from '../../lib/media/quarantine-upload';
 import { normalizeExifAndCompressImage } from '@caribbean/media';
 import TukubiImage from '../ui/tukubi-image';
 
@@ -95,30 +96,13 @@ export default function StoryCreatorModal({ isOpen, onClose, onStoryCreated }: S
             throw new Error('Supabase client is not available. Please try again.');
           }
 
-          const { data: authData } = await supabase.auth.getUser();
-          const userId = authData?.user?.id || 'anonymous';
-          const rawExt = fileToUpload.name.split('.').pop() || (mode === 'video' ? 'mp4' : 'jpg');
-          const fileExt = rawExt.toLowerCase();
-          const cleanBase = fileToUpload.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
-          const filePath = `${userId}/${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${cleanBase}.${fileExt}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('story-media')
-            .upload(filePath, fileToUpload, {
-              cacheControl: '31536000, immutable',
-              contentType: fileToUpload.type || (mode === 'video' ? 'video/mp4' : 'image/jpeg'),
-              upsert: false,
-            });
-
-          if (uploadError) {
-            throw new Error(`Media upload failed: ${uploadError.message}`);
-          }
-
-          const { data: pubData } = supabase.storage.from('story-media').getPublicUrl(filePath);
-          if (!pubData?.publicUrl) {
-            throw new Error('Could not resolve public URL for uploaded media.');
-          }
-          finalMediaUrl = pubData.publicUrl;
+          const scanResult = await uploadViaQuarantine(supabase, fileToUpload, {
+            targetBucket: 'story-media',
+            surface: 'story',
+            mediaKind: mode === 'video' ? 'video' : 'image',
+            onStatusChange: setUploadStatus,
+          });
+          finalMediaUrl = scanResult.url;
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : 'Failed to upload media.');
           setUploadStatus(null);
