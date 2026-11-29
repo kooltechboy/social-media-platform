@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, any>;
 
@@ -236,6 +236,10 @@ vi.mock('@caribbean/media', () => ({
 }));
 
 describe('Sub-Project 2: Simplified Mainstream Posting Experience', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     mockState.tables.clear();
     mockState.tableCalls = [];
@@ -468,52 +472,161 @@ describe('Sub-Project 2: Simplified Mainstream Posting Experience', () => {
           this.detail = opts?.detail;
         }
       }
-      vi.stubGlobal('CustomEvent', MockCustomEvent);
-      vi.stubGlobal('localStorage', storageMock);
-      vi.stubGlobal('sessionStorage', storageMock);
-      vi.stubGlobal('window', {
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-        localStorage: storageMock,
-      });
+      try {
+        vi.stubGlobal('CustomEvent', MockCustomEvent);
+        vi.stubGlobal('localStorage', storageMock);
+        vi.stubGlobal('sessionStorage', storageMock);
+        vi.stubGlobal('window', {
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+          localStorage: storageMock,
+        });
 
-      const {
-        TUKUBI_COMPOSER_DRAFT_KEY,
-        saveComposerDraft,
-        getComposerDraft,
-      } = await import('../../apps/web/src/lib/social/draft-manager');
+        const {
+          TUKUBI_COMPOSER_DRAFT_KEY,
+          saveComposerDraft,
+          getComposerDraft,
+        } = await import('../../apps/web/src/lib/social/draft-manager');
 
-      saveComposerDraft({ content: 'Streamlined post #carnival' });
-      const saved = getComposerDraft();
-      expect(saved?.content).toBe('Streamlined post #carnival');
+        saveComposerDraft({ content: 'Streamlined post #carnival' });
+        const saved = getComposerDraft();
+        expect(saved?.content).toBe('Streamlined post #carnival');
 
-      // Legacy draft containing removed fields + meaningful content still restores cleanly
-      store.set(
-        TUKUBI_COMPOSER_DRAFT_KEY,
-        JSON.stringify({
-          content: 'Legacy draft content',
-          audience: 'caribbean',
-          selectedCountryId: 'JAM',
-          selectedCommunityId: 'comm-1',
-          updatedAt: Date.now(),
-        })
+        // Legacy draft containing removed fields + meaningful content still restores cleanly
+        store.set(
+          TUKUBI_COMPOSER_DRAFT_KEY,
+          JSON.stringify({
+            content: 'Legacy draft content',
+            audience: 'caribbean',
+            selectedCountryId: 'JAM',
+            selectedCommunityId: 'comm-1',
+            updatedAt: Date.now(),
+          })
+        );
+        const legacyRestored = getComposerDraft();
+        expect(legacyRestored?.content).toBe('Legacy draft content');
+
+        // Legacy draft containing ONLY removed fields (no meaningful content) is discarded
+        store.set(
+          TUKUBI_COMPOSER_DRAFT_KEY,
+          JSON.stringify({
+            content: '   ',
+            audience: 'caribbean',
+            selectedCountryId: 'JAM',
+            selectedCommunityId: 'comm-1',
+            updatedAt: Date.now(),
+          })
+        );
+        expect(getComposerDraft()).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
+  describe('Task 3: Streamlined Mobile CreateScreen & Repo-Wide Posting Audit', () => {
+    it('removes Location / Territory, Topics & Tags, and useTerritories from CreateScreen while preserving safety gates, media upload, and photoUrlInput styles', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const createSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/mobile/src/screens/CreateScreen.tsx'),
+        'utf-8'
       );
-      const legacyRestored = getComposerDraft();
-      expect(legacyRestored?.content).toBe('Legacy draft content');
 
-      // Legacy draft containing ONLY removed fields (no meaningful content) is discarded
-      store.set(
-        TUKUBI_COMPOSER_DRAFT_KEY,
-        JSON.stringify({
-          content: '   ',
-          audience: 'caribbean',
-          selectedCountryId: 'JAM',
-          selectedCommunityId: 'comm-1',
-          updatedAt: Date.now(),
-        })
+      expect(createSrc).not.toContain('useTerritories');
+      expect(createSrc).not.toContain('Location / Territory');
+      expect(createSrc).not.toContain('Topics &');
+      expect(createSrc).not.toContain('tagsInputRef');
+      expect(createSrc).not.toContain('countryScroll');
+      expect(createSrc).not.toContain('countryChip');
+      expect(createSrc).not.toContain('countryText');
+      expect(createSrc).not.toContain('labelRow');
+      expect(createSrc).not.toContain('labelInline');
+      expect(createSrc).not.toContain('optionalTag');
+
+      // Privacy-safe single-step post insert
+      expect(createSrc).toContain("visibility: 'public'");
+      expect(createSrc).toContain('location_name: null');
+      expect(createSrc).toContain('cultural_tags: extractInlineHashtags(trimmedContent)');
+
+      // Keep tagInput ONLY for photoUrlInput, plus safety/media/accessibility parity
+      expect(createSrc).toContain('styles.tagInput');
+      expect(createSrc).toContain('tagInput:');
+      expect(createSrc).toContain('uploadMedia');
+      expect(createSrc).toContain('UgcTermsModal');
+      expect(createSrc).toContain('screenMobilePublishText');
+      expect(createSrc).toContain('Choose from Camera Roll');
+      expect(createSrc).toContain('accessibilityRole="button"');
+      expect(createSrc).toContain('accessibilityLabel="Publish post"');
+    });
+
+    it('extracts deduplicated lowercase inline #hashtags from mobile post text using CreateScreen regex', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const createSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/mobile/src/screens/CreateScreen.tsx'),
+        'utf-8'
       );
-      expect(getComposerDraft()).toBeNull();
+
+      const regexMatch = createSrc.match(/const INLINE_HASHTAG_REGEX\s*=\s*(\/[^;]+\/g);/);
+      expect(regexMatch).not.toBeNull();
+      expect(createSrc).toContain('export function extractInlineHashtags(text: string): string[]');
+      expect(createSrc).toContain('match[1].toLowerCase()');
+      expect(createSrc).toContain('new Set<string>()');
+
+      // Execute the exact regex literal declared in CreateScreen.tsx
+      const literal = regexMatch![1];
+      const lastSlash = literal.lastIndexOf('/');
+      const pattern = new RegExp(literal.slice(1, lastSlash), literal.slice(lastSlash + 1));
+
+      const extract = (text: string): string[] => {
+        const extracted: string[] = [];
+        const seen = new Set<string>();
+        for (const match of text.matchAll(pattern)) {
+          const tag = match[1].toLowerCase();
+          if (tag && !seen.has(tag)) {
+            seen.add(tag);
+            extracted.push(tag);
+          }
+        }
+        return extracted;
+      };
+
+      expect(
+        extract('Carnival vibes in #Trinidad and #Soca! #soca #Café2026 #trinidad_tobago')
+      ).toEqual(['trinidad', 'soca', 'café2026', 'trinidad_tobago']);
+      expect(extract('No hashtags here')).toEqual([]);
+      expect(extract('Lone # hash and #123!')).toEqual(['123']);
+    });
+
+    it('confirms zero legacy creation-UI selectors remain in web & mobile posting components', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const creationFiles = [
+        'apps/web/src/components/universal-composer.tsx',
+        'apps/web/src/components/moments/story-creator-modal.tsx',
+        'apps/web/src/components/shorts/create-short-modal.tsx',
+        'apps/web/src/components/reels/create-reel-modal.tsx',
+        'apps/web/src/components/live/live-host-studio.tsx',
+        'apps/mobile/src/screens/CreateScreen.tsx',
+      ];
+      const forbiddenStrings = [
+        'General Stream',
+        'Caribbean Wide / All Islands',
+        'Public (All Caribbean & Diaspora)',
+        'audience-select',
+        'country-select',
+        'community-select',
+        'All Caribbean',
+      ];
+
+      for (const rel of creationFiles) {
+        const src = fs.readFileSync(path.resolve(__dirname, '../..', rel), 'utf-8');
+        for (const token of forbiddenStrings) {
+          expect(src, `${rel} must not contain "${token}"`).not.toContain(token);
+        }
+      }
     });
   });
 });

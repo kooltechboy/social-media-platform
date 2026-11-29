@@ -14,7 +14,6 @@ import {
 import { TOKENS } from '../theme/tokens';
 import { Ionicons } from '../components/Icon';
 import { supabase } from '../lib/supabase';
-import { useTerritories } from '../lib/territories';
 import * as ImagePicker from 'expo-image-picker';
 import { uploadMedia } from '../lib/mediaUpload';
 import { UgcTermsModal } from '../components/UgcTermsModal';
@@ -25,11 +24,24 @@ import {
   screenMobilePublishText,
 } from '../lib/safety';
 
+const INLINE_HASHTAG_REGEX = /#([A-Za-z0-9_\u00C0-\u024F]{1,60})/g;
+
+/** Extract unique, lowercase hashtags from inline post text without a separate tag input. */
+export function extractInlineHashtags(text: string): string[] {
+  const extracted: string[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(INLINE_HASHTAG_REGEX)) {
+    const tag = match[1].toLowerCase();
+    if (tag && !seen.has(tag)) {
+      seen.add(tag);
+      extracted.push(tag);
+    }
+  }
+  return extracted;
+}
+
 export function CreateScreen({ navigation }: any = {}) {
-  const { territories } = useTerritories();
   const [draft, setDraft] = useState('');
-  const [country, setCountry] = useState('');
-  const [tags, setTags] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
@@ -38,7 +50,6 @@ export function CreateScreen({ navigation }: any = {}) {
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollView>(null);
-  const tagsInputRef = useRef<TextInput>(null);
 
   const handleClose = () => {
     if (navigation?.canGoBack && !navigation.canGoBack()) {
@@ -149,12 +160,9 @@ export function CreateScreen({ navigation }: any = {}) {
       content: trimmedContent,
       visibility: 'public',
       is_hidden: isHiddenHold,
-      cultural_tags: tags
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
+      cultural_tags: extractInlineHashtags(trimmedContent),
       media_urls: mediaUrls,
-      location_name: country || null,
+      location_name: null,
     });
 
     if (!error) {
@@ -411,54 +419,6 @@ export function CreateScreen({ navigation }: any = {}) {
             ))}
           </ScrollView>
         )}
-
-        {/* Territory (Optional & Private by Default per AGENTS.md Rule #8) */}
-        <View style={styles.labelRow}>
-          <Text style={styles.labelInline}>Location / Territory</Text>
-          <Text style={styles.optionalTag}>
-            {country ? country : 'Optional • Off by default'}
-          </Text>
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.countryScroll}
-        >
-          {territories.map((t) => {
-            const isSelected = country === t.name;
-            return (
-              <TouchableOpacity
-                key={t.iso}
-                style={[
-                  styles.countryChip,
-                  isSelected && styles.countryChipActive,
-                ]}
-                onPress={() => setCountry((prev) => (prev === t.name ? '' : t.name))}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.countryText,
-                    isSelected && styles.countryTextActive,
-                  ]}
-                >
-                  {t.flag ? `${t.flag} ${t.name}` : t.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* Cultural Tags */}
-        <Text style={styles.label}>Topics &amp; Tags (Optional)</Text>
-        <TextInput
-          ref={tagsInputRef}
-          style={styles.tagInput}
-          placeholder="e.g. dancehall, soca, culinary, carnival, tech"
-          placeholderTextColor={TOKENS.textDim}
-          value={tags}
-          onChangeText={setTags}
-        />
       </ScrollView>
 
       <UgcTermsModal
@@ -580,23 +540,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  labelInline: {
-    color: TOKENS.textPrimary,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  optionalTag: {
-    color: TOKENS.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
   label: {
     color: TOKENS.textPrimary,
     fontSize: 13,
@@ -674,32 +617,6 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  countryScroll: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  countryChip: {
-    backgroundColor: TOKENS.surface,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: TOKENS.border,
-  },
-  countryChipActive: {
-    backgroundColor: TOKENS.tealSoft,
-    borderColor: TOKENS.borderActive,
-  },
-  countryText: {
-    color: TOKENS.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  countryTextActive: {
-    color: TOKENS.teal,
-    fontWeight: '800',
   },
   tagInput: {
     backgroundColor: TOKENS.surface,
