@@ -374,11 +374,16 @@ export async function POST(request: NextRequest) {
     }
 
     if (perceptualHash) {
-      const { data: exactPerceptualRow } = await serviceClient
+      const { data: exactPerceptualRow, error: exactPhashErr } = await serviceClient
         .from('blocked_media_hashes')
         .select('id, category, source')
         .eq('perceptual_hash', perceptualHash)
+        .limit(1)
         .maybeSingle();
+
+      if (exactPhashErr) {
+        log.error('Error querying exact perceptual hash blocklist', exactPhashErr);
+      }
 
       if (exactPerceptualRow) {
         return {
@@ -389,13 +394,27 @@ export async function POST(request: NextRequest) {
         };
       }
 
-      const { data: perceptualRows } = await serviceClient
-        .from('blocked_media_hashes')
-        .select('id, category, source, perceptual_hash')
-        .not('perceptual_hash', 'is', null)
-        .limit(1000);
+      const PAGE_SIZE = 500;
+      const MAX_PAGES = 20;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const from = page * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        const { data: perceptualRows, error: phashPageErr } = await serviceClient
+          .from('blocked_media_hashes')
+          .select('id, category, source, perceptual_hash')
+          .not('perceptual_hash', 'is', null)
+          .order('id', { ascending: true })
+          .range(from, to);
 
-      if (Array.isArray(perceptualRows)) {
+        if (phashPageErr) {
+          log.error('Error querying fuzzy perceptual hash blocklist page', phashPageErr, { page });
+          break;
+        }
+
+        if (!Array.isArray(perceptualRows) || perceptualRows.length === 0) {
+          break;
+        }
+
         for (const row of perceptualRows) {
           if (
             typeof row.perceptual_hash === 'string' &&
@@ -408,6 +427,10 @@ export async function POST(request: NextRequest) {
               referenceId: row.id,
             };
           }
+        }
+
+        if (perceptualRows.length < PAGE_SIZE) {
+          break;
         }
       }
     }
@@ -603,7 +626,7 @@ export async function POST(request: NextRequest) {
         metadata: baseAssetMetadata,
       });
 
-      await serviceClient.from('moderation_cases').insert({
+      const { error: reviewCaseErr } = await serviceClient.from('moderation_cases').insert({
         target_type: 'media_asset',
         target_id: assetId,
         signals: outcome.signals,
@@ -614,7 +637,23 @@ export async function POST(request: NextRequest) {
         is_csam_redacted: false,
       });
 
-      await serviceClient.from('audit_logs').insert({
+      if (reviewCaseErr) {
+        log.error('Failed to insert moderation_cases record for review hold', reviewCaseErr, {
+          userId,
+          assetId,
+        });
+        console.error('[api/v1/media/scan] review moderation_cases insert error:', reviewCaseErr);
+        return NextResponse.json(
+          {
+            status: 'rejected',
+            assetId,
+            error: 'Failed to queue media for safety review.',
+          },
+          { status: 500 }
+        );
+      }
+
+      const { error: reviewAuditErr } = await serviceClient.from('audit_logs').insert({
         actor_id: userId,
         action: 'media.quarantined_review',
         entity_type: 'media_asset',
@@ -628,6 +667,14 @@ export async function POST(request: NextRequest) {
           degraded_reason: outcome.degradedReason ?? null,
         },
       });
+
+      if (reviewAuditErr) {
+        log.error('Failed to insert audit_logs record for review hold', reviewAuditErr, {
+          userId,
+          assetId,
+        });
+        console.error('[api/v1/media/scan] review audit_logs insert error:', reviewAuditErr);
+      }
 
       log.warn('Media held in quarantine for moderator review', {
         userId,
@@ -667,7 +714,7 @@ export async function POST(request: NextRequest) {
       metadata: baseAssetMetadata,
     });
 
-    const { data: caseRow } = await serviceClient
+    const { data: caseRow, error: restrictCaseErr } = await serviceClient
       .from('moderation_cases')
       .insert({
         target_type: 'media_asset',
@@ -681,6 +728,14 @@ export async function POST(request: NextRequest) {
       })
       .select('id')
       .single();
+
+    if (restrictCaseErr) {
+      log.error('Failed to insert moderation_cases record for restricted media', restrictCaseErr, {
+        userId,
+        assetId,
+      });
+      console.error('[api/v1/media/scan] restrict moderation_cases insert error:', restrictCaseErr);
+    }
 
     const moderationCaseId = caseRow?.id ?? null;
 
@@ -726,7 +781,7 @@ export async function POST(request: NextRequest) {
         : primaryCsam.outcome.detectorProvider || 'automated_scan';
 
       for (const artifact of csamArtifacts) {
-        await serviceClient.from('blocked_media_hashes').upsert(
+        const { error: hashUpsertErr } = await serviceClient.from('blocked_media_hashes').upsert(
           {
             sha256_hex: artifact.sha256Hex,
             perceptual_hash: artifact.perceptualHash,
@@ -736,6 +791,14 @@ export async function POST(request: NextRequest) {
           },
           { onConflict: 'sha256_hex' }
         );
+        if (hashUpsertErr) {
+          log.error('Failed to upsert blocked_media_hashes record', hashUpsertErr, {
+            userId,
+            assetId,
+            sha256Hex: artifact.sha256Hex,
+          });
+          console.error('[api/v1/media/scan] blocked_media_hashes upsert error:', hashUpsertErr);
+        }
       }
 
       const forwardedFor = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || '';
@@ -777,30 +840,45 @@ export async function POST(request: NextRequest) {
           userId,
           assetId,
         });
+        console.error('[api/v1/media/scan] csam_incident_reports insert error:', csamReportErr);
       }
 
-      // Suspend uploader account and revoke auth sessions best-effort
-      await serviceClient
+      // Suspend uploader account atomically without race conditions (preserving existing role if row exists)
+      const suspensionNotes = `Automatic statutory CSAM suspension on ${nowIso} (asset ${assetId})`;
+      const { data: updatedAccounts, error: accountUpdateErr } = await serviceClient
         .from('accounts')
         .update({
           status: 'suspended',
-          notes: `Automatic statutory CSAM suspension on ${nowIso} (asset ${assetId})`,
+          notes: suspensionNotes,
         })
-        .or(`profile_id.eq.${userId},id.eq.${userId}`);
-
-      const { data: existingAcc } = await serviceClient
-        .from('accounts')
-        .select('id')
         .or(`profile_id.eq.${userId},id.eq.${userId}`)
-        .maybeSingle();
+        .select('id');
 
-      if (!existingAcc) {
-        await serviceClient.from('accounts').insert({
-          profile_id: userId,
-          role: 'user',
-          status: 'suspended',
-          notes: `Automatic statutory CSAM suspension on ${nowIso} (asset ${assetId})`,
+      if (accountUpdateErr) {
+        log.error('Failed to update accounts status to suspended', accountUpdateErr, {
+          userId,
+          assetId,
         });
+        console.error('[api/v1/media/scan] accounts update error:', accountUpdateErr);
+      }
+
+      if (accountUpdateErr || !Array.isArray(updatedAccounts) || updatedAccounts.length === 0) {
+        const { error: accountUpsertErr } = await serviceClient.from('accounts').upsert(
+          {
+            profile_id: userId,
+            role: 'user',
+            status: 'suspended',
+            notes: suspensionNotes,
+          },
+          { onConflict: 'profile_id' }
+        );
+        if (accountUpsertErr) {
+          log.error('Failed to upsert suspended accounts record', accountUpsertErr, {
+            userId,
+            assetId,
+          });
+          console.error('[api/v1/media/scan] accounts upsert error:', accountUpsertErr);
+        }
       }
 
       let sessionJwt = bearerToken;
@@ -829,7 +907,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    await serviceClient.from('audit_logs').insert({
+    const { error: restrictAuditErr } = await serviceClient.from('audit_logs').insert({
       actor_id: userId,
       action: csamDetected ? 'media.csam_quarantined' : 'media.safety_rejected',
       entity_type: 'media_asset',
@@ -845,6 +923,14 @@ export async function POST(request: NextRequest) {
         legal_hold_until: legalHoldUntil,
       },
     });
+
+    if (restrictAuditErr) {
+      log.error('Failed to insert audit_logs record for restricted media', restrictAuditErr, {
+        userId,
+        assetId,
+      });
+      console.error('[api/v1/media/scan] restrict audit_logs insert error:', restrictAuditErr);
+    }
 
     log.warn('Media upload rejected and locked in quarantine', {
       userId,

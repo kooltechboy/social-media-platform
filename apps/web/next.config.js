@@ -34,7 +34,7 @@ const TUKUBI_CSP = [
 ].join('; ');
 
 const nextConfig = {
-  transpilePackages: ["@caribbean/ui", "@caribbean/design-system", "@caribbean/payments", "@caribbean/ai", "@caribbean/media"],
+  transpilePackages: ["@caribbean/ui", "@caribbean/design-system", "@caribbean/payments", "@caribbean/ai", "@caribbean/media", "@caribbean/trust-safety"],
   reactStrictMode: true,
   eslint: {
     // Avoid blocking build on client-side lint warnings in third-party & edge components

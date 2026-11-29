@@ -112,7 +112,22 @@ export async function uploadMedia(
     }
 
     const timestamp = Date.now();
-    const cleanFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `upload_${timestamp}.bin`;
+    const defaultExt = contentType.startsWith('video/')
+      ? 'mp4'
+      : contentType.startsWith('audio/')
+        ? 'mp3'
+        : 'jpg';
+    const extMatch = fileName.match(/\.([a-zA-Z0-9]{1,8})$/);
+    const fileExt = (extMatch?.[1] || defaultExt).toLowerCase();
+    const rawBase = fileName.replace(/\.[^/.]+$/, '');
+    const cleanBase =
+      rawBase
+        .replace(/\.+/g, '_')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 80) || 'upload';
+    const cleanFileName = `${cleanBase}.${fileExt}`;
     const cleanFolder = folder
       .split('/')
       .map((seg) => seg.trim())

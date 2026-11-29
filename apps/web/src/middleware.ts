@@ -77,10 +77,19 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/payments/webhooks/') ||
     (pathname.startsWith('/api/v1/podcasts/') && pathname.endsWith('/rss'));
 
+  // Mobile clients authenticate to /api/v1/media/scan using an Authorization: Bearer JWT
+  // without browser cookies. Allow Bearer-carrying requests to pass through to the route
+  // handler (which verifies the JWT via serviceClient.auth.getUser), while still rejecting
+  // requests with neither cookies nor a Bearer header below.
+  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
+  const hasBearerAuthHeader = Boolean(authHeader && /^Bearer\s+\S+/i.test(authHeader.trim()));
+  const allowBearerMediaScanPassThrough =
+    pathname === '/api/v1/media/scan' && hasBearerAuthHeader;
+
   // Determine if this route actually needs an auth check. Public-exempt
   // routes never need getUser(), but the root `/` (for authenticated home feed vs login redirect)
   // and all application/auth routes do.
-  const needsAuthCheck = !isPublicExemptRoute;
+  const needsAuthCheck = !isPublicExemptRoute && !allowBearerMediaScanPassThrough;
 
   // ── Rate limit tier selection (no I/O) ──
   const clientIp =
@@ -203,8 +212,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
-  // 2. Publicly exempt routes pass through freely
-  if (isPublicExemptRoute) {
+  // 2. Publicly exempt routes (and Bearer-authenticated media scan requests verified by route) pass through
+  if (isPublicExemptRoute || allowBearerMediaScanPassThrough) {
     return response;
   }
 

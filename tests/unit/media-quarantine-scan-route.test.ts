@@ -16,6 +16,7 @@ const mockState = vi.hoisted(() => ({
   storageOps: [] as Array<{ op: string; bucket: string; path?: string; paths?: string[]; opts?: any }>,
   tables: new Map<string, Row[]>(),
   tableCalls: [] as Array<{ table: string; op: string; values?: any }>,
+  tableErrors: new Map<string, Error>(),
   authAdminCalls: [] as Array<{ op: string; arg: any; extra?: any }>,
   idCounter: 0,
 }));
@@ -50,6 +51,8 @@ class MockQueryBuilder {
   private payload: any = null;
   private upsertOnConflict: string | undefined;
   private maxRows: number | null = null;
+  private rangeSlice: [number, number] | null = null;
+  private orderBy: { col: string; ascending: boolean } | null = null;
   private expectSingle = false;
   private expectMaybeSingle = false;
 
@@ -110,6 +113,16 @@ class MockQueryBuilder {
     return this;
   }
 
+  order(col: string, opts?: { ascending?: boolean }) {
+    this.orderBy = { col, ascending: opts?.ascending !== false };
+    return this;
+  }
+
+  range(from: number, to: number) {
+    this.rangeSlice = [from, to];
+    return this;
+  }
+
   single() {
     this.expectSingle = true;
     return this.execute();
@@ -128,6 +141,11 @@ class MockQueryBuilder {
   }
 
   private async execute(): Promise<{ data: any; error: any }> {
+    const simulatedErr = mockState.tableErrors.get(`${this.table}:${this.op}`);
+    if (simulatedErr) {
+      return { data: null, error: simulatedErr };
+    }
+
     const rows = getTable(this.table);
     const matches = (row: Row) => this.filters.every((fn) => fn(row));
 
@@ -193,6 +211,18 @@ class MockQueryBuilder {
     }
 
     let matched = rows.filter(matches);
+    if (this.orderBy) {
+      const { col, ascending } = this.orderBy;
+      matched = [...matched].sort((a, b) => {
+        const av = String(a[col] ?? '');
+        const bv = String(b[col] ?? '');
+        return ascending ? av.localeCompare(bv) : bv.localeCompare(av);
+      });
+    }
+    if (this.rangeSlice) {
+      const [from, to] = this.rangeSlice;
+      matched = matched.slice(from, to + 1);
+    }
     if (this.maxRows !== null) {
       matched = matched.slice(0, this.maxRows);
     }
@@ -201,6 +231,12 @@ class MockQueryBuilder {
       return { data: matched[0] ?? null, error: matched.length === 0 ? new Error('Not found') : null };
     }
     if (this.expectMaybeSingle) {
+      if (matched.length > 1) {
+        return {
+          data: null,
+          error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+        };
+      }
       return { data: matched[0] ?? null, error: null };
     }
     return { data: matched, error: null };
@@ -279,10 +315,39 @@ const mockServiceClient = {
   },
 };
 
-vi.mock('next/server', () => ({
-  NextResponse: {
-    json: (body: unknown, init?: ResponseInit) => Response.json(body, init),
-  },
+vi.mock('next/server', () => {
+  const attachCookies = (res: any) => {
+    const cookieJar = new Map<string, string>();
+    res.cookies = {
+      set: (name: string, value: string) => cookieJar.set(name, value),
+      get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
+    };
+    return res;
+  };
+  return {
+    NextResponse: {
+      json: (body: unknown, init?: ResponseInit) => attachCookies(Response.json(body, init)),
+      next: () => attachCookies(new Response(null, { status: 200 })),
+      redirect: (url: string | URL) =>
+        attachCookies(
+          new Response(null, {
+            status: 307,
+            headers: { location: url instanceof URL ? url.toString() : String(url) },
+          })
+        ),
+    },
+  };
+});
+
+vi.mock('@supabase/ssr', () => ({
+  createServerClient: vi.fn(() => ({
+    auth: {
+      getUser: vi.fn(async () => ({
+        data: { user: mockState.cookieUser },
+        error: null,
+      })),
+    },
+  })),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -334,6 +399,8 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
   const originalStrict = process.env.STRICT_MEDIA_MODERATION;
   const originalHive = process.env.HIVE_API_KEY;
   const originalThorn = process.env.THORN_SAFER_API_KEY;
+  const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const originalSupabaseAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -349,6 +416,7 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
     mockState.storageOps = [];
     mockState.tables = new Map();
     mockState.tableCalls = [];
+    mockState.tableErrors = new Map();
     mockState.authAdminCalls = [];
     mockState.idCounter = 0;
     getTable('accounts').push({
@@ -358,6 +426,8 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
       status: 'active',
     });
     process.env.STRICT_MEDIA_MODERATION = 'false';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tukubi.supabase.co';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-test-key';
     delete process.env.HIVE_API_KEY;
     delete process.env.THORN_SAFER_API_KEY;
   });
@@ -368,6 +438,10 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
     else delete process.env.HIVE_API_KEY;
     if (originalThorn !== undefined) process.env.THORN_SAFER_API_KEY = originalThorn;
     else delete process.env.THORN_SAFER_API_KEY;
+    if (originalSupabaseUrl !== undefined) process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl;
+    else delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (originalSupabaseAnon !== undefined) process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalSupabaseAnon;
+    else delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     globalThis.fetch = originalFetch;
   });
 
@@ -896,5 +970,187 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
         /\.from\(\s*['"]story-media['"]\s*\)\s*\.upload/
       );
     }
+  });
+
+  it('middleware passes Bearer requests to /api/v1/media/scan through while returning 401 without cookies or Bearer header', async () => {
+    mockState.cookieUser = null;
+    const { middleware } = await import('@/middleware');
+
+    const makeNextReq = (headers: Record<string, string> = {}) => {
+      const url = new URL('http://localhost:3000/api/v1/media/scan');
+      return {
+        url: url.toString(),
+        nextUrl: url,
+        method: 'POST',
+        headers: new Headers(headers),
+        cookies: {
+          getAll: () => [],
+          get: () => undefined,
+          set: vi.fn(),
+        },
+      } as any;
+    };
+
+    const unauthRes = await middleware(makeNextReq());
+    expect(unauthRes.status).toBe(401);
+
+    const bearerRes = await middleware(makeNextReq({ Authorization: `Bearer ${BEARER_TOKEN}` }));
+    expect(bearerRes.status).toBe(200);
+  });
+
+  it('handles duplicate perceptual_hash rows without PGRST116 and paginates fuzzy blocklist matches beyond page 1', async () => {
+    const { POST } = await import('@/app/api/v1/media/scan/route');
+    const targetBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77]);
+    const targetDhash = computeByteFingerprintHash(targetBytes);
+
+    // 1. Duplicate exact perceptual_hash rows
+    getBucketMap('media-quarantine').set(`${USER_ID}/dup.jpg`, targetBytes);
+    getTable('blocked_media_hashes').push(
+      { id: 'dup-1', sha256_hex: 'a'.repeat(64), perceptual_hash: targetDhash, category: 'csam', source: 'ncmec_hash' },
+      { id: 'dup-2', sha256_hex: 'b'.repeat(64), perceptual_hash: targetDhash, category: 'csam', source: 'thorn_safer' }
+    );
+
+    const dupRes = await POST(
+      buildScanRequest({
+        quarantinePath: `${USER_ID}/dup.jpg`,
+        targetBucket: 'post-media',
+        surface: 'post',
+        mediaKind: 'image',
+        mimeType: 'image/jpeg',
+      }) as never
+    );
+    expect(dupRes.status).toBe(422);
+    expect(getTable('csam_incident_reports')).toHaveLength(1);
+
+    // 2. Paginated fuzzy match beyond 1000 rows (index 1050)
+    mockState.tables = new Map();
+    getTable('accounts').push({ id: 'acc-1', profile_id: USER_ID, role: 'user', status: 'active' });
+    const fuzzyBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe2, 0x10, 0x90, 0x20, 0x80, 0x30, 0x70, 0x40, 0x60, 0x50, 0x55, 0x45, 0x65,
+      0x35, 0x75, 0x25, 0x85, 0x15, 0x95, 0x05, 0xa5, 0x11, 0xb1, 0x21, 0xc1, 0x31, 0xd1, 0x41, 0xe1,
+    ]);
+    const fuzzyDhash = computeByteFingerprintHash(fuzzyBytes);
+    const flippedNibble = parseInt(fuzzyDhash.slice(-1), 16) ^ 1;
+    const nearDhash = `${fuzzyDhash.slice(0, -1)}${flippedNibble.toString(16)}`;
+    const hashesTable = getTable('blocked_media_hashes');
+    for (let i = 0; i < 1050; i++) {
+      hashesTable.push({
+        id: `pad-${String(i).padStart(4, '0')}`,
+        sha256_hex: `${String(i).padStart(64, '0')}`,
+        perceptual_hash: '5555555555555555',
+        category: 'csam',
+        source: 'ncmec_hash',
+      });
+    }
+    hashesTable.push({
+      id: 'zzzz-page-target',
+      sha256_hex: 'f'.repeat(64),
+      perceptual_hash: nearDhash,
+      category: 'csam',
+      source: 'thorn_safer',
+    });
+
+    getBucketMap('media-quarantine').set(`${USER_ID}/paged.jpg`, fuzzyBytes);
+    const pagedRes = await POST(
+      buildScanRequest({
+        quarantinePath: `${USER_ID}/paged.jpg`,
+        targetBucket: 'post-media',
+        surface: 'post',
+        mediaKind: 'image',
+        mimeType: 'image/jpeg',
+      }) as never
+    );
+    expect(pagedRes.status).toBe(422);
+    expect(getTable('csam_incident_reports')).toHaveLength(1);
+  });
+
+  it('returns 500 if review moderation_cases write fails and still returns 422 on restrict secondary log failure', async () => {
+    const { POST } = await import('@/app/api/v1/media/scan/route');
+
+    // 1. Review branch fails closed with 500 if moderation_cases insert fails
+    process.env.STRICT_MEDIA_MODERATION = 'true';
+    getBucketMap('media-quarantine').set(`${USER_ID}/review_err.jpg`, JPEG_BYTES);
+    mockState.tableErrors.set('moderation_cases:insert', new Error('moderation queue write failed'));
+
+    const reviewErrRes = await POST(
+      buildScanRequest({
+        quarantinePath: `${USER_ID}/review_err.jpg`,
+        targetBucket: 'post-media',
+        surface: 'post',
+        mediaKind: 'image',
+        mimeType: 'image/jpeg',
+      }) as never
+    );
+    expect(reviewErrRes.status).toBe(500);
+    expect(getBucketMap('post-media').has(`${USER_ID}/review_err.jpg`)).toBe(false);
+
+    // 2. Restrict branch still returns 422 even if secondary audit_logs write fails, and upserts missing account row
+    process.env.STRICT_MEDIA_MODERATION = 'false';
+    mockState.tableErrors.clear();
+    mockState.tableErrors.set('audit_logs:insert', new Error('audit write failed'));
+    mockState.tables.set('accounts', []);
+    const csamBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x19, 0x28, 0x37, 0x46]);
+    getBucketMap('media-quarantine').set(`${USER_ID}/restrict_err.jpg`, csamBytes);
+    getTable('blocked_media_hashes').push({
+      id: 'h-err',
+      sha256_hex: computeSha256Hex(csamBytes),
+      perceptual_hash: computeByteFingerprintHash(csamBytes),
+      category: 'csam',
+      source: 'ncmec_hash',
+    });
+
+    const restrictRes = await POST(
+      buildScanRequest({
+        quarantinePath: `${USER_ID}/restrict_err.jpg`,
+        targetBucket: 'post-media',
+        surface: 'post',
+        mediaKind: 'image',
+        mimeType: 'image/jpeg',
+      }) as never
+    );
+    expect(restrictRes.status).toBe(422);
+    expect(getTable('accounts')[0]?.status).toBe('suspended');
+    expect(
+      mockState.tableCalls.some((c) => c.table === 'accounts' && c.op === 'upsert')
+    ).toBe(true);
+  });
+
+  it('sanitizes consecutive dots in mobile filenames so my..photo.jpg does not trigger 403', async () => {
+    const { uploadMedia } = await import('../../apps/mobile/src/lib/mediaUpload');
+    const seenPaths: string[] = [];
+    globalThis.fetch = vi.fn(async (_url, init: any) => {
+      const body = JSON.parse(init.body);
+      seenPaths.push(body.quarantinePath);
+      expect(body.quarantinePath).not.toContain('..');
+      return Response.json(
+        { status: 'ready', assetId: 'mob-dot', url: 'https://cdn.tukubi.test/post-media/clean.jpg', path: body.quarantinePath },
+        { status: 200 }
+      );
+    }) as any;
+
+    const res = await uploadMedia(new Blob([JPEG_BYTES], { type: 'image/jpeg' }), 'my..photo.jpg', {
+      bucket: 'post-media',
+      contentType: 'image/jpeg',
+      apiBaseUrl: 'https://api.tukubi.test',
+    });
+    expect(res.error).toBeNull();
+    expect(res.path).not.toContain('..');
+    expect(seenPaths[0]).toMatch(new RegExp(`^${USER_ID}/uploads/\\d+_my_photo\\.jpg$`));
+
+    const traversalRes = await uploadMedia(new Blob([JPEG_BYTES], { type: 'image/png' }), '../../evil..name.png', {
+      bucket: 'post-media',
+      contentType: 'image/png',
+      apiBaseUrl: 'https://api.tukubi.test',
+    });
+    expect(traversalRes.error).toBeNull();
+    expect(traversalRes.path).not.toContain('..');
+    expect(seenPaths[1]).toMatch(new RegExp(`^${USER_ID}/uploads/\\d+_evil_name\\.png$`));
+  });
+
+  it('wires @caribbean/trust-safety in apps/web next.config.js transpilePackages and tsconfig.json paths', () => {
+    const nextCfg = readFileSync(resolve(process.cwd(), 'apps/web/next.config.js'), 'utf8');
+    const tsCfg = readFileSync(resolve(process.cwd(), 'apps/web/tsconfig.json'), 'utf8');
+    expect(nextCfg).toContain('"@caribbean/trust-safety"');
+    expect(tsCfg).toContain('"@caribbean/trust-safety"');
   });
 });
