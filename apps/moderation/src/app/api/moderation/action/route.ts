@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createModerationSupabaseClient, createAnonSupabaseClient } from '../../../../lib/supabase/server';
+import {
+  applyTargetModerationDecision,
+  auditEntityTypeForTarget,
+} from '../../../../lib/moderation-effects';
 
 type ModerationAction = 'remove' | 'restrict' | 'allow' | 'escalate';
 
@@ -31,19 +35,34 @@ export async function POST(req: NextRequest) {
     .select('role, status')
     .or(`profile_id.eq.${user.id},id.eq.${user.id}`)
     .maybeSingle();
-  if (!account || account.status !== 'active' || !['moderator', 'admin', 'management', 'superadmin', 'super_admin'].includes(account.role)) {
+  if (
+    !account ||
+    account.status !== 'active' ||
+    !['moderator', 'admin', 'management', 'superadmin', 'super_admin'].includes(account.role)
+  ) {
     return NextResponse.json({ error: 'Forbidden. Moderator privileges required.' }, { status: 403 });
   }
 
   const action = body.action as ModerationAction;
   const rationale: string | null = typeof body.rationale === 'string' ? body.rationale.slice(0, 500) : null;
 
-  // 1. Fetch the case details
+  // 1. Fetch the case details BEFORE recording an action (prevents non-superadmin actions on CSAM holds)
   const { data: caseRow } = await serviceClient
     .from('moderation_cases')
-    .select('id, target_type, target_id, report_id')
+    .select('id, target_type, target_id, report_id, is_csam_redacted')
     .eq('id', body.caseId)
     .maybeSingle();
+
+  if (!caseRow) {
+    return NextResponse.json({ error: 'Moderation case not found.' }, { status: 404 });
+  }
+
+  if (caseRow.is_csam_redacted && !['superadmin', 'super_admin'].includes(account.role)) {
+    return NextResponse.json(
+      { error: 'Forbidden. CSAM legal-hold cases require Superadmin Safety Officer clearance.' },
+      { status: 403 }
+    );
+  }
 
   // 2. Insert the moderation action record
   const { error: actionErr } = await serviceClient.from('moderation_actions').insert({
@@ -64,33 +83,35 @@ export async function POST(req: NextRequest) {
     .update({ status: newStatus, decided_at: new Date().toISOString() })
     .eq('id', body.caseId);
 
-  // 4. Apply side-effects to the target and linked report
-  if (caseRow) {
-    if (action === 'remove') {
-      if (caseRow.target_type === 'post') {
-        await serviceClient.from('posts').update({ is_hidden: true }).eq('id', caseRow.target_id);
-      } else if (caseRow.target_type === 'comment') {
-        await serviceClient.from('comments').update({ is_hidden: true }).eq('id', caseRow.target_id);
-      }
-      if (caseRow.report_id) {
-        await serviceClient.from('reports').update({ status: 'resolved' }).eq('id', caseRow.report_id);
-      }
-    } else if (action === 'allow') {
-      if (caseRow.report_id) {
-        await serviceClient.from('reports').update({ status: 'dismissed' }).eq('id', caseRow.report_id);
-      }
-    }
+  // 4. Apply side-effects to the target, linked report, and user notification (unless CSAM-redacted)
+  const effect = await applyTargetModerationDecision({
+    supabase: serviceClient,
+    actorId: user.id,
+    caseId: body.caseId,
+    targetType: caseRow.target_type,
+    targetId: caseRow.target_id,
+    reportId: caseRow.report_id,
+    isCsamRedacted: caseRow.is_csam_redacted,
+    rationale,
+    action,
+  });
 
-    // 5. Append-only audit log
-    const { error: auditError } = await serviceClient.from('audit_logs').insert({
-      action: `moderation_${action}`,
-      entity_type: caseRow.target_type === 'post' ? 'posts' : caseRow.target_type === 'comment' ? 'comments' : 'moderation_cases',
-      entity_id: caseRow.target_id,
-      actor_id: user.id,
-      metadata: { case_id: body.caseId, action, rationale },
-    });
-    if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
+  if (!effect.ok) {
+    return NextResponse.json(
+      { error: effect.error || 'Failed to execute moderation side-effect.' },
+      { status: effect.status || 500 }
+    );
   }
+
+  // 5. Append-only audit log
+  const { error: auditError } = await serviceClient.from('audit_logs').insert({
+    action: `moderation_${action}`,
+    entity_type: auditEntityTypeForTarget(caseRow.target_type),
+    entity_id: caseRow.target_id,
+    actor_id: user.id,
+    metadata: { case_id: body.caseId, action, rationale },
+  });
+  if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
 
   return NextResponse.json({ ok: true, action, status: newStatus });
 }

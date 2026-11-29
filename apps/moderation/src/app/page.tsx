@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import Image from 'next/image';
 import {
   ShieldAlert, Eye, EyeOff, Flag, CheckCircle,
-  AlertTriangle, Clock, ChevronRight, BarChart3
+  AlertTriangle, Clock, ChevronRight, BarChart3, Lock
 } from 'lucide-react';
 import { createModerationSupabaseClient, getModeratorSession } from '../lib/supabase/server';
 import ModActionPanel from '../components/mod-action-panel';
@@ -14,10 +14,12 @@ interface ModerationCase {
   id: string;
   target_type: string;
   target_id: string;
-  signals: Record<string, number>;
+  signals: Record<string, unknown>;
   ai_recommendation: 'remove' | 'restrict' | 'allow' | 'escalate' | null;
   priority: 'critical' | 'high' | 'medium' | 'low';
   status: string;
+  source?: string;
+  is_csam_redacted?: boolean;
   created_at: string;
   reports: { reason: string; details: string | null } | null;
 }
@@ -48,7 +50,7 @@ export default async function ModerationDashboard() {
       .eq('status', 'queued'),
     supabase
       .from('moderation_cases')
-      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, created_at, reports(reason, details)')
+      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
       .in('status', ['queued', 'assigned'])
       .order('priority', { ascending: true })
       .order('created_at', { ascending: true })
@@ -202,27 +204,45 @@ export default async function ModerationDashboard() {
                     </div>
                   </div>
 
+                  {currentCase.is_csam_redacted && (
+                    <div
+                      role="alert"
+                      className="bg-rose-950/60 border border-rose-500/50 rounded-2xl p-4 space-y-2"
+                    >
+                      <div className="flex items-center gap-2 text-rose-300 font-extrabold text-xs uppercase tracking-wide">
+                        <Lock className="w-4 h-4 text-rose-400" />
+                        Statutory Legal-Hold Redaction Active (18 U.S.C. § 2258A)
+                      </div>
+                      <p className="text-xs text-rose-200/80 leading-relaxed">
+                        Media previews and raw asset payloads are strictly redacted from moderation queues. Designated Superadmin Safety Officers must manage CyberTipline preservation and filing at{' '}
+                        <span className="font-mono text-rose-200">/admin/trust-safety/ncmec</span>.
+                      </p>
+                    </div>
+                  )}
+
                   {/* AI risk signals */}
-                  {Object.keys(currentCase.signals ?? {}).length > 0 && (
+                  {Object.entries(currentCase.signals ?? {}).some(([, v]) => typeof v === 'number' && Number.isFinite(v)) && (
                     <div className="space-y-2">
                       <p className="text-[11px] font-bold text-brand-sandstone/60 uppercase tracking-wider">AI Risk Signals</p>
-                      {Object.entries(currentCase.signals).map(([label, score]) => {
-                        const pct = Math.round(Number(score) * 100);
-                        return (
-                          <div key={label} className="flex items-center gap-3 text-xs">
-                            <span className="w-28 text-brand-sandstone/60 font-semibold capitalize flex-shrink-0">{label}</span>
-                            <div className="flex-1 h-2 bg-brand-dusk rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-brand-goldenHour' : 'bg-brand-caribbeanSea'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
+                      {Object.entries(currentCase.signals ?? {})
+                        .filter(([, score]) => typeof score === 'number' && Number.isFinite(score))
+                        .map(([label, score]) => {
+                          const pct = Math.min(100, Math.max(0, Math.round(Number(score) * 100)));
+                          return (
+                            <div key={label} className="flex items-center gap-3 text-xs">
+                              <span className="w-28 text-brand-sandstone/60 font-semibold capitalize flex-shrink-0">{label}</span>
+                              <div className="flex-1 h-2 bg-brand-dusk rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-brand-goldenHour' : 'bg-brand-caribbeanSea'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="w-10 text-right text-slate-300 font-bold">{pct}%</span>
                             </div>
-                            <span className="w-10 text-right text-slate-300 font-bold">{pct}%</span>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
                     </div>
                   )}
 
@@ -234,7 +254,13 @@ export default async function ModerationDashboard() {
                   )}
 
                   {/* Action panel — client component for server action dispatch */}
-                  <ModActionPanel caseId={currentCase.id} />
+                  {currentCase.is_csam_redacted ? (
+                    <div className="pt-3 border-t border-slate-800 text-xs text-rose-300 font-semibold">
+                      Standard moderator actions are locked on statutory legal-hold cases.
+                    </div>
+                  ) : (
+                    <ModActionPanel caseId={currentCase.id} />
+                  )}
 
                   <p className="text-[11px] text-slate-600 pt-1">
                     AI assists classification only. Humans make all final decisions. Actions are immutable audit records.

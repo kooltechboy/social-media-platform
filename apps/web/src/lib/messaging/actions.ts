@@ -13,6 +13,20 @@ import {
   buildBusinessAiSystemPrompt
 } from '@caribbean/messaging';
 import { detectUrls, resolveContentUrl } from '@caribbean/media';
+import type { MediaScanOutcome } from '@caribbean/trust-safety';
+import {
+  queueAutomatedReviewCase,
+  screenPublishAudioBytes,
+  screenPublishText,
+} from '../moderation/publish-safety';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // Graceful no-op outside active Next.js request store
+  }
+}
 
 export interface MessageActionState {
   error: string | null;
@@ -61,6 +75,34 @@ export async function sendMessageAction(
 
   if (audioUrl) metadata.audio_url = audioUrl;
   if (mediaUrls.length > 0) metadata.media_urls = mediaUrls;
+
+  // Publish-time safety screening on message body before URL resolution or storage upload
+  let queueDmReviewOutcome: MediaScanOutcome | null = null;
+  if (body) {
+    const screened = await screenPublishText({
+      userId: user.id,
+      surface: 'message',
+      text: body,
+    });
+    if (screened.decision === 'restrict' || screened.csamDetected) {
+      return { error: 'Message violates Tukubi Safety Policies and cannot be sent.' };
+    }
+    if (screened.decision === 'review') {
+      const s = screened.outcome.signals;
+      if ((s.maliciousUrl ?? 0) >= 0.85 || (s.fraud ?? 0) >= 0.8 || (s.toxicity ?? 0) >= 0.85) {
+        await queueAutomatedReviewCase({
+          targetType: 'profile',
+          targetId: user.id,
+          actorId: user.id,
+          outcome: screened.outcome,
+        });
+        return {
+          error: 'Message blocked by Tukubi Safety Policies due to suspected scam, phishing, or harmful content.',
+        };
+      }
+      queueDmReviewOutcome = screened.outcome;
+    }
+  }
 
   // Auto-detect and resolve rich media preview for messages containing external or media URLs
   if (!metadata.link_preview && body) {
@@ -174,23 +216,48 @@ export async function sendMessageAction(
 
   const finalBody = audioUrl ? (body || '[Voice Note]') : (body || `[${messageKind.toUpperCase()}]`);
 
-  // 3b. Voice Note Media Offloading: Convert Base64 data URLs to Supabase Storage objects
-  if (metadata.audio_url && metadata.audio_url.startsWith('data:audio/')) {
-    try {
-      const match = metadata.audio_url.match(/^data:(audio\/[a-zA-Z0-9.-]+);base64,(.+)$/);
-      if (match && typeof supabase.storage?.from === 'function') {
-        const mimeType = match[1];
-        const base64Data = match[2];
-        const buffer = Buffer.from(base64Data, 'base64');
-        const ext = mimeType.includes('ogg')
-          ? 'ogg'
-          : mimeType.includes('mp4') || mimeType.includes('m4a')
-            ? 'm4a'
-            : mimeType.includes('wav')
-              ? 'wav'
-              : 'webm';
-        const storagePath = `voice-notes/${user.id}/${conversationId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  // 3b. Voice Note Media Screening & Offloading: Screen base64 audio bytes BEFORE uploading to Supabase Storage
+  if (metadata.audio_url && metadata.audio_url.startsWith('data:')) {
+    const match = metadata.audio_url.match(/^data:(audio\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) {
+      return { error: 'Invalid voice note audio format.' };
+    }
 
+    const mimeType = match[1].toLowerCase();
+    const base64Data = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(base64Data, 'base64');
+    if (buffer.byteLength === 0) {
+      return { error: 'Voice note audio payload is empty.' };
+    }
+
+    const ext = mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('mp4') || mimeType.includes('m4a')
+        ? 'm4a'
+        : mimeType.includes('wav')
+          ? 'wav'
+          : mimeType.includes('webm')
+            ? 'webm'
+            : 'mp3';
+    const storagePath = `voice-notes/${user.id}/${conversationId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+
+    const audioOutcome = await screenPublishAudioBytes({
+      userId: user.id,
+      surface: 'message',
+      bytes: new Uint8Array(buffer),
+      mimeType,
+      storagePath,
+    });
+
+    if (audioOutcome.csamDetected || audioOutcome.evaluation.decision === 'restrict') {
+      return { error: 'Voice note attachment violates Tukubi Safety Policies.' };
+    }
+    if (audioOutcome.evaluation.decision !== 'allow') {
+      return { error: 'Voice note attachment could not be verified for safety.' };
+    }
+
+    try {
+      if (typeof supabase.storage?.from === 'function') {
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from('post-media')
           .upload(storagePath, buffer, {
@@ -206,7 +273,7 @@ export async function sendMessageAction(
         }
       }
     } catch {
-      // Graceful fallback: maintain existing inline audio_url if storage is unavailable
+      // Graceful fallback: audio passed SafetyPipelineOrchestrator scan
     }
   }
 
@@ -249,6 +316,15 @@ export async function sendMessageAction(
     inserted = baseInsert;
   }
 
+  if (queueDmReviewOutcome && inserted?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'message',
+      targetId: inserted.id,
+      actorId: user.id,
+      outcome: queueDmReviewOutcome,
+    });
+  }
+
   // Authoritatively advance sender's read sequence so their own sent message is NEVER marked unread for the sender
   try {
     await supabase.rpc('mark_conversation_read', {
@@ -271,7 +347,7 @@ export async function sendMessageAction(
     } catch {}
   }
 
-  revalidatePath('/messages');
+  safeRevalidatePath('/messages');
   
   const { track } = await import('../monitoring/analytics');
   track('message_sent', { messageKind }, user.id);
@@ -314,6 +390,32 @@ export async function shareToChatAction(params: {
 
   const clientMsgId = generateClientMessageId();
   const bodyText = params.noteText?.trim() || `[Shared ${params.messageKind}]`;
+
+  if (params.noteText?.trim()) {
+    const screenedNote = await screenPublishText({
+      userId: user.id,
+      surface: 'message',
+      text: params.noteText.trim(),
+    });
+    if (screenedNote.decision === 'restrict' || screenedNote.csamDetected) {
+      return {
+        success: false,
+        conversationId: convId,
+        error: 'Message violates Tukubi Safety Policies and cannot be sent.',
+      };
+    }
+    if (
+      screenedNote.decision === 'review' &&
+      ((screenedNote.outcome.signals.maliciousUrl ?? 0) >= 0.85 ||
+        (screenedNote.outcome.signals.fraud ?? 0) >= 0.8)
+    ) {
+      return {
+        success: false,
+        conversationId: convId,
+        error: 'Message blocked due to suspected scam or phishing content.',
+      };
+    }
+  }
 
   const { error: insertError } = await supabase
     .from('messages')

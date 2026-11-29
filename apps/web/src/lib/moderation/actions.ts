@@ -1,13 +1,27 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { AppealPolicy, type AppealRecord, type AppealState } from '@caribbean/trust-safety';
 import { createServiceSupabaseClient, getStaffUser } from '../supabase/server';
+import {
+  applyTargetModerationDecision,
+  auditEntityTypeForTarget,
+  recordAppealOutcomeNotification,
+} from './case-effects';
 
 export type ModerationAction = 'remove' | 'restrict' | 'allow' | 'escalate';
 
 export interface ModerationActionState {
   error: string | null;
   success: string | null;
+}
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // Graceful no-op outside active Next.js request store
+  }
 }
 
 export async function submitModerationActionAction(
@@ -28,12 +42,23 @@ export async function submitModerationActionAction(
   const supabase = await createServiceSupabaseClient();
   if (!supabase) return { error: 'Service unavailable.', success: null };
 
-  // Fetch case details for side-effects
+  // Fetch case details before recording action
   const { data: caseRow } = await supabase
     .from('moderation_cases')
-    .select('id, target_type, target_id, report_id')
+    .select('id, target_type, target_id, report_id, is_csam_redacted')
     .eq('id', caseId)
     .maybeSingle();
+
+  if (!caseRow) {
+    return { error: 'Moderation case not found.', success: null };
+  }
+
+  if (caseRow.is_csam_redacted && !['superadmin', 'super_admin'].includes(user.role || '')) {
+    return {
+      error: 'Forbidden: CSAM legal-hold cases require Superadmin Safety Officer clearance.',
+      success: null,
+    };
+  }
 
   const { error: actionErr } = await supabase.from('moderation_actions').insert({
     case_id: caseId,
@@ -50,34 +75,36 @@ export async function submitModerationActionAction(
     .update({ status: newStatus, decided_at: new Date().toISOString() })
     .eq('id', caseId);
 
-  // Apply side-effects
-  if (caseRow) {
-    if (action === 'remove') {
-      if (caseRow.target_type === 'post') {
-        await supabase.from('posts').update({ is_hidden: true }).eq('id', caseRow.target_id);
-      } else if (caseRow.target_type === 'comment') {
-        await supabase.from('comments').update({ is_hidden: true }).eq('id', caseRow.target_id);
-      }
-      if (caseRow.report_id) {
-        await supabase.from('reports').update({ status: 'resolved' }).eq('id', caseRow.report_id);
-      }
-    } else if (action === 'allow') {
-      if (caseRow.report_id) {
-        await supabase.from('reports').update({ status: 'dismissed' }).eq('id', caseRow.report_id);
-      }
-    }
+  const effect = await applyTargetModerationDecision({
+    supabase,
+    actorId: user.id,
+    caseId,
+    targetType: caseRow.target_type,
+    targetId: caseRow.target_id,
+    reportId: caseRow.report_id,
+    isCsamRedacted: caseRow.is_csam_redacted,
+    rationale,
+    action,
+  });
 
-    await supabase.from('audit_logs').insert({
-      action: `moderation_${action}`,
-      target_table: caseRow.target_type === 'post' ? 'posts' : 'moderation_cases',
-      target_id: caseRow.target_id,
-      actor_id: user.id,
-      new_values: { case_id: caseId, action, rationale },
-    });
+  if (!effect.ok) {
+    return { error: effect.error || 'Failed to apply moderation side-effect.', success: null };
   }
 
-  revalidatePath('/moderation');
-  revalidatePath('/moderation/cases');
+  const { error: auditErr } = await supabase.from('audit_logs').insert({
+    actor_id: user.id,
+    action: `moderation_${action}`,
+    entity_type: auditEntityTypeForTarget(caseRow.target_type),
+    entity_id: caseRow.target_id,
+    metadata: { case_id: caseId, action, rationale },
+  });
+
+  if (auditErr) {
+    return { error: auditErr.message, success: null };
+  }
+
+  safeRevalidatePath('/moderation');
+  safeRevalidatePath('/moderation/cases');
   return { error: null, success: `Action '${action}' recorded.` };
 }
 
@@ -101,40 +128,125 @@ export async function resolveAppealAction(
 
   const { data: caseRow } = await supabase
     .from('moderation_cases')
-    .select('id, target_type, target_id')
+    .select('id, target_type, target_id, appeal_status, appellant_id, is_csam_redacted')
     .eq('id', caseId)
     .maybeSingle();
 
   if (!caseRow) return { error: 'Case not found.', success: null };
 
+  if (caseRow.is_csam_redacted) {
+    return {
+      error: 'Forbidden: CSAM legal-hold cases cannot be appealed or overturned.',
+      success: null,
+    };
+  }
+
+  const { data: latestAction } = await supabase
+    .from('moderation_actions')
+    .select('moderator_id')
+    .eq('case_id', caseId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const originalModeratorId = latestAction?.moderator_id ?? null;
+  if (originalModeratorId && user.id === originalModeratorId) {
+    return {
+      error: 'Two-person rule violation: original moderator cannot adjudicate this appeal.',
+      success: null,
+    };
+  }
+
+  const policy = new AppealPolicy();
+  const appealState = (caseRow.appeal_status || 'none') as AppealState;
+  const appealRecord: AppealRecord = {
+    id: caseRow.id,
+    caseId: caseRow.id,
+    appellantId: caseRow.appellant_id || '',
+    originalModeratorId,
+    reviewModeratorId: null,
+    state: appealState,
+    isCsamRedacted: Boolean(caseRow.is_csam_redacted),
+  };
+
+  let resolvedAppeal: AppealRecord;
+  try {
+    if (appealState === 'submitted') {
+      if (!policy.canAssignReviewer(appealRecord, user.id)) {
+        return { error: 'Forbidden: appeal is not eligible for review by this moderator.', success: null };
+      }
+      resolvedAppeal = policy.resolve(
+        { ...appealRecord, reviewModeratorId: user.id, state: 'under_review' },
+        decision === 'overturned',
+        user.id
+      );
+    } else if (appealState === 'under_review') {
+      resolvedAppeal = policy.resolve(appealRecord, decision === 'overturned', user.id);
+    } else {
+      return { error: 'Appeal must be submitted or under_review before resolving.', success: null };
+    }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Appeal resolution failed.', success: null };
+  }
+
+  const nowIso = new Date().toISOString();
   await supabase
     .from('moderation_cases')
     .update({
-      appeal_status: decision,
+      appeal_status: resolvedAppeal.state,
       appeal_rationale: rationale,
       appeal_decided_by: user.id,
-      appeal_decided_at: new Date().toISOString(),
+      appeal_decided_at: nowIso,
+      status: 'decided',
     })
     .eq('id', caseId);
 
-  if (decision === 'overturned') {
-    if (caseRow.target_type === 'post') {
-      await supabase.from('posts').update({ is_hidden: false }).eq('id', caseRow.target_id);
-    } else if (caseRow.target_type === 'comment') {
-      await supabase.from('comments').update({ is_hidden: false }).eq('id', caseRow.target_id);
+  if (resolvedAppeal.state === 'overturned') {
+    const restore = await applyTargetModerationDecision({
+      supabase,
+      actorId: user.id,
+      caseId,
+      targetType: caseRow.target_type,
+      targetId: caseRow.target_id,
+      appellantId: caseRow.appellant_id,
+      isCsamRedacted: caseRow.is_csam_redacted,
+      rationale,
+      action: 'allow',
+    });
+    if (!restore.ok) {
+      return { error: restore.error || 'Failed to restore overturned content.', success: null };
     }
   }
 
-  await supabase.from('audit_logs').insert({
-    action: `appeal_${decision}`,
-    target_table: 'moderation_cases',
-    target_id: caseId,
-    actor_id: user.id,
-    new_values: { decision, rationale },
+  await recordAppealOutcomeNotification({
+    supabase,
+    actorId: user.id,
+    caseId,
+    targetType: caseRow.target_type,
+    targetId: caseRow.target_id,
+    appellantId: caseRow.appellant_id,
+    decision: resolvedAppeal.state as 'upheld' | 'overturned',
+    rationale,
   });
 
-  revalidatePath('/moderation/appeals');
-  return { error: null, success: `Appeal ${decision}.` };
+  const { error: auditErr } = await supabase.from('audit_logs').insert({
+    actor_id: user.id,
+    action: `appeal_${resolvedAppeal.state}`,
+    entity_type: 'moderation_cases',
+    entity_id: caseId,
+    metadata: {
+      decision: resolvedAppeal.state,
+      rationale,
+      original_moderator_id: originalModeratorId,
+    },
+  });
+
+  if (auditErr) {
+    return { error: auditErr.message, success: null };
+  }
+
+  safeRevalidatePath('/moderation/appeals');
+  return { error: null, success: `Appeal ${resolvedAppeal.state}.` };
 }
 
 export interface ModeratorApplicationData {
@@ -161,10 +273,11 @@ export async function submitModeratorApplicationAction(
   }
 
   const { error } = await serviceClient.from('audit_logs').insert({
-    action: 'moderator_application_submitted',
-    target_table: 'moderator_applications',
     actor_id: user?.id || null,
-    new_values: {
+    action: 'moderator_application_submitted',
+    entity_type: 'moderator_applications',
+    entity_id: user?.id || null,
+    metadata: {
       fullName: data.fullName,
       email: data.email,
       country: data.country,
@@ -181,4 +294,3 @@ export async function submitModeratorApplicationAction(
 
   return { success: true, error: null };
 }
-

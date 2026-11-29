@@ -2,7 +2,7 @@ import React from 'react';
 import { redirect } from 'next/navigation';
 import {
   ShieldAlert, Eye, EyeOff, Flag, ArrowUpRight, ArrowLeft,
-  CheckCircle, XCircle, AlertTriangle, Clock
+  CheckCircle, XCircle, AlertTriangle, Clock, Lock
 } from 'lucide-react';
 import Link from 'next/link';
 import { createServiceSupabaseClient, getAuthorizedUser } from '../../lib/supabase/server';
@@ -22,10 +22,12 @@ interface ModerationCase {
   id: string;
   target_type: string;
   target_id: string;
-  signals: Record<string, number>;
+  signals: Record<string, unknown>;
   ai_recommendation: 'remove' | 'restrict' | 'allow' | 'escalate' | null;
   priority: 'critical' | 'high' | 'medium' | 'low';
-  status: 'queued' | 'assigned' | 'decided' | 'escalated';
+  status: 'queued' | 'assigned' | 'decided' | 'escalated' | 'appealed';
+  source?: string;
+  is_csam_redacted?: boolean;
   created_at: string;
   reports: { reason: string; details: string | null } | null;
 }
@@ -70,7 +72,7 @@ export default async function ModerationPage() {
       .eq('status', 'queued'),
     supabase
       .from('moderation_cases')
-      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, created_at, reports(reason, details)')
+      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
       .in('status', ['queued', 'assigned'])
       .order('priority', { ascending: true })
       .order('created_at', { ascending: true })
@@ -119,6 +121,9 @@ export default async function ModerationPage() {
           <Link href="/moderation/cases" className="text-brand-sandstone/60 hover:text-brand-sandstone px-3 py-1 rounded-lg text-xs font-semibold">Cases</Link>
           <Link href="/moderation/appeals" className="text-brand-sandstone/60 hover:text-brand-sandstone px-3 py-1 rounded-lg text-xs font-semibold">Appeals</Link>
           <Link href="/moderation/analytics" className="text-brand-sandstone/60 hover:text-brand-sandstone px-3 py-1 rounded-lg text-xs font-semibold">Analytics</Link>
+          {['superadmin', 'super_admin'].includes(auth.role) && (
+            <Link href="/admin/trust-safety/ncmec" className="text-rose-300 hover:text-rose-200 px-3 py-1 rounded-lg text-xs font-semibold">NCMEC Officer</Link>
+          )}
         </div>
         <span className="text-[11px] text-brand-sandstone/60 hidden md:block">
           Human-in-the-loop · every action is logged
@@ -178,37 +183,68 @@ export default async function ModerationPage() {
                   </p>
                 </div>
 
+                {currentCase.is_csam_redacted && (
+                  <div
+                    role="alert"
+                    className="bg-rose-950/60 border border-rose-500/50 rounded-2xl p-4 space-y-2"
+                  >
+                    <div className="flex items-center gap-2 text-rose-300 font-extrabold text-xs uppercase tracking-wide">
+                      <Lock className="w-4 h-4 text-rose-400" />
+                      Statutory Legal-Hold Redaction Active (18 U.S.C. § 2258A)
+                    </div>
+                    <p className="text-xs text-rose-200/80 leading-relaxed">
+                      Media previews and raw asset payloads are strictly redacted from moderation queues. Designated Superadmin Safety Officers must manage CyberTipline preservation and filing at{' '}
+                      {['superadmin', 'super_admin'].includes(auth.role) ? (
+                        <Link href="/admin/trust-safety/ncmec" className="underline font-bold text-rose-200">
+                          /admin/trust-safety/ncmec
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-rose-200">/admin/trust-safety/ncmec</span>
+                      )}
+                      .
+                    </p>
+                  </div>
+                )}
+
                 {/* AI signals */}
-                {Object.keys(currentCase.signals).length > 0 && (
+                {Object.entries(currentCase.signals ?? {}).some(([, v]) => typeof v === 'number' && Number.isFinite(v)) && (
                   <div className="space-y-2">
                     <h3 className="text-[11px] font-bold text-brand-sandstone/60 uppercase tracking-wider">AI Risk Signals</h3>
-                    {Object.entries(currentCase.signals).map(([label, score]) => {
-                      const pct = Math.round(Number(score) * 100);
-                      return (
-                        <div key={label} className="flex items-center gap-3 text-xs">
-                          <span className="w-24 text-brand-sandstone/60 font-semibold capitalize">{label}</span>
-                          <div className="flex-1 h-2 bg-brand-dusk rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-brand-goldenHour' : 'bg-brand-caribbeanSea'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
+                    {Object.entries(currentCase.signals ?? {})
+                      .filter(([, score]) => typeof score === 'number' && Number.isFinite(score))
+                      .map(([label, score]) => {
+                        const pct = Math.min(100, Math.max(0, Math.round(Number(score) * 100)));
+                        return (
+                          <div key={label} className="flex items-center gap-3 text-xs">
+                            <span className="w-24 text-brand-sandstone/60 font-semibold capitalize">{label}</span>
+                            <div className="flex-1 h-2 bg-brand-dusk rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-brand-goldenHour' : 'bg-brand-caribbeanSea'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="w-10 text-right text-slate-300 font-bold">{pct}%</span>
                           </div>
-                          <span className="w-10 text-right text-slate-300 font-bold">{pct}%</span>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
                   </div>
                 )}
 
                 {/* Action buttons */}
-                <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-2">
-                  <ModerationActionButton caseId={currentCase.id} action="remove" />
-                  <ModerationActionButton caseId={currentCase.id} action="restrict" />
-                  <ModerationActionButton caseId={currentCase.id} action="allow" />
-                  <ModerationActionButton caseId={currentCase.id} action="escalate" />
-                </div>
+                {currentCase.is_csam_redacted ? (
+                  <div className="pt-3 border-t border-slate-800 text-xs text-rose-300 font-semibold">
+                    Standard moderator actions are locked on statutory legal-hold cases.
+                  </div>
+                ) : (
+                  <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-2">
+                    <ModerationActionButton caseId={currentCase.id} action="remove" />
+                    <ModerationActionButton caseId={currentCase.id} action="restrict" />
+                    <ModerationActionButton caseId={currentCase.id} action="allow" />
+                    <ModerationActionButton caseId={currentCase.id} action="escalate" />
+                  </div>
+                )}
 
                 {currentCase.ai_recommendation && (
                   <p className="text-[11px] text-brand-sandstone/40">

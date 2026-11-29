@@ -3,6 +3,16 @@
 import { revalidatePath } from 'next/cache';
 import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
 import { isBannedTesterAccount } from '../auth/banned-testers';
+import { queueAutomatedReviewCase, screenPublishText } from '../moderation/publish-safety';
+import { normalizeReportReason, reportContentAction } from '../moderation/report-actions';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // Graceful no-op outside active Next.js request store
+  }
+}
 
 export interface ShortActionResult {
   success: boolean;
@@ -52,6 +62,20 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
 
   if (!title) return { success: false, error: 'Please add a caption / title for your Short.' };
   if (!storagePath) return { success: false, error: 'Video media file is required to publish a Short.' };
+
+  const textToScreen = [title, description].filter(Boolean).join('\n');
+  const screened = await screenPublishText({
+    userId: user.id,
+    surface: 'video',
+    text: textToScreen,
+  });
+  if (screened.decision === 'restrict' || screened.csamDetected) {
+    return {
+      success: false,
+      error: 'This Short violates Tukubi Safety Policies and cannot be published.',
+    };
+  }
+  const holdShortForReview = screened.decision === 'review';
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database service is currently unavailable.' };
@@ -105,7 +129,7 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
       location_tag: locationTag || null,
       category: category || 'culture',
       aspect_ratio: '9:16',
-      moderation_status: 'approved',
+      moderation_status: holdShortForReview ? 'flagged' : 'approved',
       view_count: 0,
       likes_count: 0,
       comments_count: 0,
@@ -116,6 +140,15 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
   if (error) {
     console.error('[publishShortAction] Insertion error:', error);
     return { success: false, error: error.message };
+  }
+
+  if (holdShortForReview && videoData?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'video',
+      targetId: videoData.id,
+      actorId: user.id,
+      outcome: screened.outcome,
+    });
   }
 
   // Track sound usage if sound is attached
@@ -151,18 +184,19 @@ export async function publishShortAction(formData: FormData): Promise<ShortActio
       media_urls: [storagePath],
       cultural_tags: ['short', 'reel', 'caribbean_creators', category],
       country_id: postCountryId,
+      ...(holdShortForReview ? { is_hidden: true } : {}),
     });
   } catch (postSyncErr) {
     console.warn('[publishShortAction] Companion post sync warning:', postSyncErr);
   }
 
-  revalidatePath('/shorts');
-  revalidatePath('/reels');
-  revalidatePath('/creator-studio/videos');
+  safeRevalidatePath('/shorts');
+  safeRevalidatePath('/reels');
+  safeRevalidatePath('/creator-studio/videos');
   if (validatedPageId) {
-    revalidatePath(`/pages`);
+    safeRevalidatePath(`/pages`);
   }
-  revalidatePath('/');
+  safeRevalidatePath('/');
 
   return { success: true, data: videoData };
 }
@@ -241,6 +275,16 @@ export async function postShortCommentAction(shortId: string, content: string): 
   if (!text) return { success: false, error: 'Comment cannot be empty.' };
   if (text.length > 500) return { success: false, error: 'Comment must be 500 characters or fewer.' };
 
+  const screened = await screenPublishText({
+    userId: user.id,
+    surface: 'comment',
+    text,
+  });
+  if (screened.decision === 'restrict' || screened.csamDetected) {
+    return { success: false, error: 'This comment violates Tukubi Safety Policies and cannot be published.' };
+  }
+  const holdForReview = screened.decision === 'review';
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database unavailable.' };
 
@@ -250,12 +294,22 @@ export async function postShortCommentAction(shortId: string, content: string): 
       video_id: shortId,
       author_id: user.id,
       content: text,
+      ...(holdForReview ? { is_hidden: true } : {}),
     })
     .select('id, content, created_at, profiles:profiles!comments_author_id_fkey(display_name, username, avatar_url)')
     .single();
 
   if (error) {
     return { success: false, error: error.message };
+  }
+
+  if (holdForReview && comment?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'comment',
+      targetId: comment.id,
+      actorId: user.id,
+      outcome: screened.outcome,
+    });
   }
 
   try {
@@ -281,8 +335,8 @@ export async function postShortCommentAction(shortId: string, content: string): 
     created_at: comment.created_at,
   };
 
-  revalidatePath('/shorts');
-  revalidatePath('/reels');
+  safeRevalidatePath('/shorts');
+  safeRevalidatePath('/reels');
   return { success: true, data: commentData };
 }
 
@@ -297,6 +351,7 @@ export async function fetchShortCommentsAction(shortId: string) {
     .from('comments')
     .select('id, content, created_at, author_id, profiles:profiles!comments_author_id_fkey(display_name, username, avatar_url)')
     .eq('video_id', shortId)
+    .eq('is_hidden', false)
     .order('created_at', { ascending: true })
     .limit(50);
 
@@ -429,40 +484,17 @@ export async function unsaveShortAction(shortId: string): Promise<ShortActionRes
 }
 
 /**
- * Submits a moderation report for a Short.
+ * Submits a moderation report for a Short via the atomic submit_content_report RPC.
  */
 export async function reportShortAction(shortId: string, reason: string, details?: string): Promise<ShortActionResult> {
-  const user = await getCurrentUser();
-  if (!user) return { success: false, error: 'Sign in to report content.' };
-
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return { success: false, error: 'Database unavailable.' };
-
-  try {
-    const normalizedReason = reason || 'inappropriate_content';
-    await supabase.from('reports').insert({
-      reporter_id: user.id,
-      target_type: 'video',
-      target_id: shortId,
-      reason: normalizedReason,
-      details: details || null,
-      status: 'pending',
-    });
-
-    await supabase.from('moderation_cases').insert({
-      target_type: 'video',
-      target_id: shortId,
-      source: 'user_report',
-      severity: 'medium',
-      status: 'open',
-      reason_summary: details ? `${normalizedReason}: ${details}` : normalizedReason,
-      created_by: user.id,
-    });
-  } catch {
-    // Non-blocking report log
-  }
-
-  return { success: true };
+  const normalizedReason = (await normalizeReportReason(reason || 'other')) ?? 'other';
+  const res = await reportContentAction({
+    targetType: 'video',
+    targetId: shortId,
+    reason: normalizedReason,
+    details,
+  });
+  return { success: res.success, error: res.error, data: res.success ? { reportId: res.reportId, caseId: res.caseId, autoHidden: res.autoHidden } : undefined };
 }
 
 /**

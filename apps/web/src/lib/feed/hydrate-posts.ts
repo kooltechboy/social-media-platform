@@ -69,6 +69,7 @@ export async function hydratePostsEngagement(
   let userSavedSet = new Set<string>();
   let favoritedAuthorsSet = new Set<string>();
   let hiddenPostIdsSet = new Set<string>();
+  let mutedAuthorsSet = new Set<string>();
 
   // Collect page IDs, community IDs, and shared post IDs needed for hydration
   const missingPageIds = Array.from(
@@ -120,7 +121,17 @@ export async function hydratePostsEngagement(
             .eq('user_id', currentUserId)
             .in('post_id', postIds)
         );
+        promises.push(
+          authorIds.length > 0
+            ? supabase
+                .from('mutes')
+                .select('muted_profile_id')
+                .eq('profile_id', currentUserId)
+                .in('scope', ['posts', 'everywhere'])
+            : Promise.resolve({ data: [] })
+        );
       } else {
+        promises.push(Promise.resolve({ data: [] }));
         promises.push(Promise.resolve({ data: [] }));
         promises.push(Promise.resolve({ data: [] }));
         promises.push(Promise.resolve({ data: [] }));
@@ -162,6 +173,7 @@ export async function hydratePostsEngagement(
               profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified, is_official),
               businesses:businesses!posts_page_id_fkey(id, name, slug, avatar_url, is_verified)
             `)
+            .eq('is_hidden', false)
             .in('id', sharedPostIds)
         );
       } else {
@@ -173,6 +185,7 @@ export async function hydratePostsEngagement(
         savedRes,
         favoritesRes,
         hiddenRes,
+        mutesRes,
         bizRes,
         commRes,
         sharedPostsRes,
@@ -206,6 +219,14 @@ export async function hydratePostsEngagement(
         for (const h of hiddenRes.data) {
           if (h.post_id) {
             hiddenPostIdsSet.add(h.post_id);
+          }
+        }
+      }
+
+      if (mutesRes?.data) {
+        for (const m of mutesRes.data) {
+          if (m.muted_profile_id) {
+            mutedAuthorsSet.add(m.muted_profile_id);
           }
         }
       }
@@ -364,9 +385,15 @@ export async function hydratePostsEngagement(
     }
   }
 
-  // Filter out hidden posts unless caller explicitly asked to include them
-  const eligiblePosts = !includeHidden && hiddenPostIdsSet.size > 0
-    ? rawPosts.filter((p) => !hiddenPostIdsSet.has(p.id))
+  // Filter out platform-hidden, user-hidden, and muted-author posts unless caller explicitly asked to include them
+  const eligiblePosts = !includeHidden
+    ? rawPosts.filter((p) => {
+        if (p.is_hidden === true) return false;
+        if (hiddenPostIdsSet.has(p.id)) return false;
+        const postAuthorId = p.author_id || p.authorId;
+        if (postAuthorId && mutedAuthorsSet.has(postAuthorId)) return false;
+        return true;
+      })
     : rawPosts;
 
   return eligiblePosts.map((p) => {

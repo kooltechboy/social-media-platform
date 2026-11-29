@@ -42,20 +42,37 @@ export async function buildRankedFeed(
       
     const isEnabled = flagData?.is_enabled ?? false;
 
-    // 2. Determine if we should rank
+    // 2. Determine if we should rank & fetch muted authors
     const isRankableMode = mode === 'for_you' || mode === 'caribbean';
     const shouldRank = isEnabled && isRankableMode;
     const limitCount = shouldRank ? 60 : 30;
+
+    const { data: muteRows } = await supabase
+      .from('mutes')
+      .select('muted_profile_id')
+      .eq('profile_id', userId)
+      .in('scope', ['posts', 'everywhere']);
+
+    const mutedAuthorIds = Array.from(
+      new Set(
+        (muteRows ?? [])
+          .map((row: any) => row?.muted_profile_id)
+          .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+      )
+    );
+    const mutedAuthorSet = new Set<string>(mutedAuthorIds);
+    const safeMutedIds = mutedAuthorIds.filter((id) => /^[0-9a-zA-Z_-]+$/.test(id));
 
     // 3. Build the base query
     let postQuery = supabase
       .from('posts')
       .select(`
         id, author_id, content, created_at, media_urls, cultural_tags, likes_count, comments_count, shares_count, 
-        country_id, community_id, is_official, is_pinned, official_content_type, page_id, link_preview,
+        country_id, community_id, is_official, is_pinned, official_content_type, page_id, link_preview, is_hidden,
         profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified, is_official),
         businesses:businesses!posts_page_id_fkey(id, name, slug, avatar_url, is_verified)
       `)
+      .eq('is_hidden', false)
       .order('created_at', { ascending: false })
       .limit(limitCount);
 
@@ -69,6 +86,15 @@ export async function buildRankedFeed(
 
     // Inviolable Rule: Exclude all posts from Bravo Tester and Alpha Tester
     postQuery = postQuery.not('author_id', 'in', '("a5df3d20-e923-4995-ab94-544fef75a751","7102174d-57f0-4140-bbba-5ac21455d777")');
+
+    // Exclude muted authors from public.mutes
+    if (safeMutedIds.length > 0) {
+      postQuery = postQuery.not(
+        'author_id',
+        'in',
+        `(${safeMutedIds.map((id) => `"${id}"`).join(',')})`
+      );
+    }
 
     // Apply mode filters
     if (mode === 'following') {
@@ -165,11 +191,15 @@ export async function buildRankedFeed(
       postQuery = postQuery.or(orConditions.join(','));
     }
 
-    const { data: candidates, error } = await postQuery;
+    const { data: rawCandidates, error } = await postQuery;
     
     if (error) {
       return { data: null, error };
     }
+
+    const candidates = (rawCandidates || []).filter(
+      (post: any) => post?.is_hidden !== true && !mutedAuthorSet.has(post?.author_id)
+    );
     
     if (!candidates || candidates.length === 0) {
       // Fallback for "for_you": return public published posts so feed is never empty
@@ -178,22 +208,34 @@ export async function buildRankedFeed(
           .from('posts')
           .select(`
             id, author_id, content, created_at, media_urls, cultural_tags, likes_count, comments_count, shares_count, 
-            country_id, community_id, is_official, is_pinned, official_content_type, page_id, link_preview,
+            country_id, community_id, is_official, is_pinned, official_content_type, page_id, link_preview, is_hidden,
             profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified, is_official),
             businesses:businesses!posts_page_id_fkey(id, name, slug, avatar_url, is_verified)
           `)
+          .eq('is_hidden', false)
           .or('post_status.is.null,post_status.eq.published')
           .not('author_id', 'in', '("a5df3d20-e923-4995-ab94-544fef75a751","7102174d-57f0-4140-bbba-5ac21455d777")')
           .order('created_at', { ascending: false })
           .limit(30);
+
+        if (safeMutedIds.length > 0) {
+          fallbackQuery = fallbackQuery.not(
+            'author_id',
+            'in',
+            `(${safeMutedIds.map((id) => `"${id}"`).join(',')})`
+          );
+        }
 
         if (cursor) {
           const decoded = decodeCursor(cursor);
           fallbackQuery = fallbackQuery.lt('created_at', decoded.sortKey);
         }
 
-        const { data: fallbackPosts } = await fallbackQuery;
-        if (fallbackPosts && fallbackPosts.length > 0) {
+        const { data: rawFallbackPosts } = await fallbackQuery;
+        const fallbackPosts = (rawFallbackPosts || []).filter(
+          (post: any) => post?.is_hidden !== true && !mutedAuthorSet.has(post?.author_id)
+        );
+        if (fallbackPosts.length > 0) {
           let nextCursor: string | undefined = undefined;
           if (fallbackPosts.length === 30) {
             const last = fallbackPosts[fallbackPosts.length - 1];

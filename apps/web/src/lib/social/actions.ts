@@ -18,6 +18,12 @@ import { parseMediaPayload, type StructuredMediaItem } from './media-utils';
 import { detectUrls, resolveContentUrl, type ResolvedContentMetadata } from '@caribbean/media';
 import { logger } from '../logger';
 import { isBannedTesterAccount, BANNED_TESTER_USER_IDS } from '../auth/banned-testers';
+import {
+  queueAutomatedReviewCase,
+  screenPublishText,
+} from '../moderation/publish-safety';
+import { normalizeReportReason, reportContentAction } from '../moderation/report-actions';
+import type { MediaScanOutcome } from '@caribbean/trust-safety';
 export type { StructuredMediaItem };
 
 function safeRevalidatePath(path: string) {
@@ -173,9 +179,27 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
     return { error: validation.errors[0] };
   }
 
-  // AI Content Safety Guard (defense-in-depth layer; degraded availability is
-  // logged for asynchronous moderation review rather than silently ignored)
-  if (content) {
+  // Publish-time safety screening (deterministic URL/scam/CSAM + AI risk)
+  const shareCommentaryPreCheck = String(formData.get('share_commentary') ?? '').trim();
+  const textToScreen = [content, shareCommentaryPreCheck].filter(Boolean).join('\n');
+  let holdForReviewOutcome: MediaScanOutcome | null = null;
+
+  if (textToScreen) {
+    const screened = await screenPublishText({
+      userId: user.id,
+      surface: 'post',
+      text: textToScreen,
+    });
+    if (screened.decision === 'restrict' || screened.csamDetected) {
+      return { error: 'This post violates Tukubi Safety Policies and cannot be published.' };
+    }
+    if (screened.decision === 'review') {
+      holdForReviewOutcome = screened.outcome;
+    }
+  }
+
+  // AI Content Safety Guard (defense-in-depth layer for text not already held for review)
+  if (content && !holdForReviewOutcome) {
     try {
       const caribAI = new CaribAIEngine();
       const risk = await caribAI.classifyContentRisk(content);
@@ -570,6 +594,7 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
     official_content_type: officialContentType,
     is_pinned: isPinnedExplicit,
     link_preview: linkPreview || null,
+    ...(holdForReviewOutcome ? { is_hidden: true } : {}),
   };
 
   const coreSelectQuery = `
@@ -646,6 +671,15 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
   }
 
   const data = insertedPost;
+
+  if (holdForReviewOutcome && data?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'post',
+      targetId: data.id,
+      actorId: user.id,
+      outcome: holdForReviewOutcome,
+    });
+  }
 
   // Insert associated post_media rows with verified existing columns
   if (supabase && mediaItems.length > 0 && data?.id) {
@@ -853,10 +887,10 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
   };
 
   await invalidateFeedCache(user.id);
-  revalidatePath('/');
-  revalidatePath('/create');
+  safeRevalidatePath('/');
+  safeRevalidatePath('/create');
   if (pageId && business?.slug) {
-    revalidatePath(`/pages/${business.slug}`);
+    safeRevalidatePath(`/pages/${business.slug}`);
   }
   
   const { track } = await import('../monitoring/analytics');
@@ -1000,6 +1034,7 @@ export async function fetchFeedPostsAction(params: {
               )
             `)
             .eq('id', 'd23f3e75-0dfa-47c6-8df9-2c0fa299d7ff')
+            .eq('is_hidden', false)
             .maybeSingle();
 
           if (dbOfficialPost) {
@@ -1242,6 +1277,16 @@ export async function createCommentAction(
   const cleanContent = content.trim();
   if (!cleanContent) return { success: false, error: 'Comment cannot be empty.' };
 
+  const screened = await screenPublishText({
+    userId: user.id,
+    surface: 'comment',
+    text: cleanContent,
+  });
+  if (screened.decision === 'restrict' || screened.csamDetected) {
+    return { success: false, error: 'This comment violates Tukubi Safety Policies and cannot be published.' };
+  }
+  const holdCommentForReview = screened.decision === 'review';
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database is not configured.' };
 
@@ -1303,6 +1348,7 @@ export async function createCommentAction(
     publisher_entity_id: publisherEntityId,
     page_id: pageId,
     content: cleanContent,
+    ...(holdCommentForReview ? { is_hidden: true } : {}),
   };
   if (parentId) {
     insertPayload.parent_id = parentId;
@@ -1321,6 +1367,15 @@ export async function createCommentAction(
   if (error) {
     console.error('[createCommentAction] Database error creating comment:', error);
     return { success: false, error: "Couldn't publish comment right now. Please try again." };
+  }
+
+  if (holdCommentForReview && data?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'comment',
+      targetId: data.id,
+      actorId: user.id,
+      outcome: screened.outcome,
+    });
   }
 
   const rawProfile = (data as any)?.profiles;
@@ -1350,7 +1405,7 @@ export async function createCommentAction(
     pageSlug: business?.slug,
   };
 
-  revalidatePath('/');
+  safeRevalidatePath('/');
   return { success: true, comment: normalizedComment, error: null };
 }
 
@@ -1734,51 +1789,26 @@ export async function incrementPostShareAction(
 }
 
 /**
- * Files a moderation report against a post or content item.
+ * Files a moderation report against a post via the atomic submit_content_report RPC.
  */
-export async function reportPostAction(postId: string, reason: string, details?: string): Promise<{ success: boolean; error: string | null }> {
-  const user = await getCurrentUser();
-  if (!user) return { success: false, error: 'Please sign in to submit a report.' };
+export async function reportPostAction(
+  postId: string,
+  reason: string,
+  details?: string
+): Promise<{ success: boolean; error: string | null }> {
+  const normalizedReason = await normalizeReportReason(reason);
+  if (!normalizedReason) {
+    return { success: false, error: 'Invalid report reason.' };
+  }
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return { success: false, error: 'Database is not configured.' };
-
-  await ensureUserProfile(supabase, {
-    id: user.id,
-    email: user.email,
-    user_metadata: { username: user.username, display_name: user.displayName, avatar_url: user.avatarUrl },
+  const res = await reportContentAction({
+    targetType: 'post',
+    targetId: postId,
+    reason: normalizedReason,
+    details,
   });
 
-  const { data: report, error: reportErr } = await supabase
-    .from('reports')
-    .insert({
-      reporter_id: user.id,
-      target_type: 'post',
-      target_id: postId,
-      reason,
-      details: details || null,
-      status: 'open',
-    })
-    .select('id')
-    .single();
-
-  if (reportErr) {
-    console.error('[reportPostAction] Error creating report:', reportErr);
-    return { success: false, error: 'Failed to submit report. Please try again.' };
-  }
-
-  // Queue in moderation_cases for review
-  if (report) {
-    await supabase.from('moderation_cases').insert({
-      target_type: 'post',
-      target_id: postId,
-      report_id: report.id,
-      priority: reason === 'illegal' || reason === 'harassment' ? 'high' : 'medium',
-      status: 'queued',
-    });
-  }
-
-  return { success: true, error: null };
+  return { success: res.success, error: res.error };
 }
 
 // ===== MULTI-TYPE REACTIONS =====
