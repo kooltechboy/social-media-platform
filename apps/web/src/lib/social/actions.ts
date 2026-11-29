@@ -254,7 +254,7 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
 
   // Island nation destination
   const countryIdRaw = formData.get('country_id');
-  let countryId = typeof countryIdRaw === 'string' && countryIdRaw.trim() ? countryIdRaw.trim() : null;
+  const countryId = typeof countryIdRaw === 'string' && countryIdRaw.trim() ? countryIdRaw.trim() : null;
 
   // Shared/reposted post
   const sharedPostIdRaw = formData.get('shared_post_id');
@@ -419,17 +419,8 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
     return { error: 'Test accounts (Bravo Tester / Alpha Tester) are strictly prohibited from posting on this platform.' };
   }
 
-  // If country_id not explicitly supplied, fallback to profile's country
-  if (!countryId) {
-    const { data: profileCountry } = await supabase
-      .from('profiles')
-      .select('current_country_id, origin_country_id')
-      .eq('id', user.id)
-      .maybeSingle();
-    if (profileCountry) {
-      countryId = profileCountry.current_country_id || profileCountry.origin_country_id || null;
-    }
-  }
+  // Privacy by default: country_id stays null unless explicitly provided in FormData.
+  // Do not infer or expose current_country_id / origin_country_id from user profiles.
 
   // Explicit pinning check (official or author with permission)
   const isPinnedExplicit = formData.get('is_pinned') === 'true';
