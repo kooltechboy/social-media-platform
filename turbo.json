@@ -34,7 +34,13 @@
     "FORGE_SERVICE_API_KEY",
     "SENTRY_ORG",
     "SENTRY_PROJECT",
-    "SENTRY_AUTH_TOKEN"
+    "SENTRY_AUTH_TOKEN",
+    "STRICT_MEDIA_MODERATION",
+    "THORN_SAFER_API_KEY",
+    "HIVE_API_KEY",
+    "NCMEC_ESP_ID",
+    "NCMEC_API_USERNAME",
+    "NCMEC_API_PASSWORD"
   ],
   "tasks": {
     "build": {
