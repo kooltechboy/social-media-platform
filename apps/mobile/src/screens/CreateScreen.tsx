@@ -22,6 +22,7 @@ import {
   UGC_TERMS_VERSION,
   acceptMobileUgcTerms,
   ensureUgcTermsAccepted,
+  screenMobilePublishText,
 } from '../lib/safety';
 
 export function CreateScreen({ navigation }: any = {}) {
@@ -127,10 +128,27 @@ export function CreateScreen({ navigation }: any = {}) {
   };
 
   const publishPost = async (userId: string) => {
+    const trimmedContent = draft.trim();
+    const screenRes = await screenMobilePublishText({
+      surface: 'post',
+      text: trimmedContent,
+    });
+    if (!screenRes.ok) {
+      if (screenRes.termsRequired) {
+        setPendingUserId(userId);
+        setUgcModalVisible(true);
+        return;
+      }
+      Alert.alert('Content Blocked', screenRes.error || 'Post violates Tukubi Safety Policies.');
+      return;
+    }
+
+    const isHiddenHold = screenRes.decision === 'review';
     const { error } = await supabase.from('posts').insert({
       author_id: userId,
-      content: draft.trim(),
+      content: trimmedContent,
       visibility: 'public',
+      is_hidden: isHiddenHold,
       cultural_tags: tags
         .split(',')
         .map((t) => t.trim())
@@ -140,7 +158,12 @@ export function CreateScreen({ navigation }: any = {}) {
     });
 
     if (!error) {
-      Alert.alert('Success', 'Post published to TUKUBI network.');
+      Alert.alert(
+        isHiddenHold ? 'Held for Safety Review' : 'Success',
+        isHiddenHold
+          ? screenRes.message || 'Your post has been held for safety review before appearing publicly.'
+          : 'Post published to TUKUBI network.'
+      );
       handleClose();
       return;
     }

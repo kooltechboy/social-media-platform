@@ -71,6 +71,7 @@ import type { CreateReliefCampaignInput } from '../lib/relief/types';
 import { RELIEF_CATEGORY_METADATA } from '../lib/relief/types';
 import EventComposerPanel from './events/event-composer-panel';
 import ReliefComposerPanel from './relief/relief-composer-panel';
+import UgcTermsGateModal from './moderation/ugc-terms-gate-modal';
 
 export type ComposerMode =
   | 'text'
@@ -366,6 +367,38 @@ export default function UniversalComposer({
   const urlResolverAbortRef = useRef<AbortController | null>(null);
   const publishAbortRef = useRef<AbortController | null>(null);
   const isPublishingRef = useRef(false);
+  const [ugcTermsAccepted, setUgcTermsAccepted] = useState<boolean | null>(null);
+  const [ugcTermsModalOpen, setUgcTermsModalOpen] = useState(false);
+  const pendingPublishAfterTermsRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    async function checkUgcTermsAcceptance() {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        if (!supabase) return;
+        let targetUserId = userId;
+        if (!targetUserId && typeof supabase.auth?.getUser === 'function') {
+          const authRes = await supabase.auth.getUser();
+          targetUserId = authRes?.data?.user?.id;
+        }
+        if (!targetUserId) return;
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('ugc_terms_accepted_at')
+          .eq('id', targetUserId)
+          .maybeSingle();
+        if (!active || error || !data) return;
+        setUgcTermsAccepted(Boolean(data.ugc_terms_accepted_at));
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+    void checkUgcTermsAcceptance();
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   // Inviolable Rule: Zero Ghost Errors — immediately clear error when user edits or changes state
   const clearErrorState = React.useCallback(() => {
@@ -975,6 +1008,49 @@ export default function UniversalComposer({
       return;
     }
 
+    if (ugcTermsAccepted === false) {
+      pendingPublishAfterTermsRef.current = true;
+      setUgcTermsModalOpen(true);
+      return;
+    }
+
+    if (ugcTermsAccepted === null) {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        if (supabase) {
+          let targetUserId = userId;
+          if (!targetUserId && typeof supabase.auth?.getUser === 'function') {
+            const authRes = await supabase.auth.getUser();
+            targetUserId = authRes?.data?.user?.id;
+          }
+          if (targetUserId) {
+            const { data, error } = await supabase
+              .from('profiles')
+              .select('ugc_terms_accepted_at')
+              .eq('id', targetUserId)
+              .maybeSingle();
+            if (!error && data) {
+              const accepted = Boolean(data.ugc_terms_accepted_at);
+              setUgcTermsAccepted(accepted);
+              if (!accepted) {
+                pendingPublishAfterTermsRef.current = true;
+                setUgcTermsModalOpen(true);
+                return;
+              }
+            }
+          }
+        }
+      } catch {
+        // Continue to server publish if client check is unavailable
+      }
+    }
+
+    await executePublish();
+  }
+
+  async function executePublish() {
+    if (isPublishingRef.current) return;
+
     const correlationId = generateCorrelationId();
     isPublishingRef.current = true;
     setPostingState('uploading');
@@ -1338,6 +1414,22 @@ export default function UniversalComposer({
 
   return (
     <>
+      <UgcTermsGateModal
+        isOpen={ugcTermsModalOpen}
+        onAccepted={() => {
+          setUgcTermsAccepted(true);
+          setUgcTermsModalOpen(false);
+          if (pendingPublishAfterTermsRef.current) {
+            pendingPublishAfterTermsRef.current = false;
+            void executePublish();
+          }
+        }}
+        onClose={() => {
+          pendingPublishAfterTermsRef.current = false;
+          setUgcTermsModalOpen(false);
+        }}
+      />
+
       {/* Device Media Live Creation Studio Modal */}
       <TukubiCreationStudio
         isOpen={cameraModalOpen}

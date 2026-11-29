@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AppealPolicy } from '@caribbean/trust-safety';
 import { createServiceSupabaseClient, getCurrentUser } from '@/lib/supabase/server';
+import { fetchUserModerationCases } from '@/lib/moderation/user-cases';
+import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +57,53 @@ async function isContentOwner(
       .maybeSingle();
     return Boolean(data && data.owner_id === userId);
   }
+  if (targetType === 'message') {
+    const { data } = await serviceClient
+      .from('messages')
+      .select('sender_id')
+      .eq('id', targetId)
+      .maybeSingle();
+    return Boolean(data && data.sender_id === userId);
+  }
   return false;
+}
+
+async function resolveAppealUserId(
+  request: NextRequest,
+  serviceClient: NonNullable<Awaited<ReturnType<typeof createServiceSupabaseClient>>>
+): Promise<string | null> {
+  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
+  const bearerMatch = authHeader?.match(/^Bearer\s+(.+)$/i);
+
+  if (bearerMatch) {
+    const token = bearerMatch[1].trim();
+    if (!token) return null;
+    const { data: tokenData, error: tokenErr } = await serviceClient.auth.getUser(token);
+    if (tokenErr || !tokenData?.user?.id) return null;
+    return tokenData.user.id;
+  }
+
+  const user = await getCurrentUser();
+  return user?.id ?? null;
+}
+
+export async function GET(request: NextRequest) {
+  const serviceClient = await createServiceSupabaseClient();
+  if (!serviceClient) {
+    return NextResponse.json({ error: 'Database service unavailable.' }, { status: 503 });
+  }
+
+  const userId = await resolveAppealUserId(request, serviceClient);
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const { cases, error } = await fetchUserModerationCases(serviceClient, userId);
+  if (error) {
+    return NextResponse.json({ error }, { status: 500 });
+  }
+
+  return NextResponse.json({ cases }, { status: 200 });
 }
 
 export async function POST(request: NextRequest) {
@@ -64,26 +112,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Database service unavailable.' }, { status: 503 });
   }
 
-  let userId: string | null = null;
-  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
-  const bearerMatch = authHeader?.match(/^Bearer\s+(.+)$/i);
-
-  if (bearerMatch) {
-    const token = bearerMatch[1].trim();
-    if (!token) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const { data: tokenData, error: tokenErr } = await serviceClient.auth.getUser(token);
-    if (tokenErr || !tokenData?.user?.id) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    userId = tokenData.user.id;
-  } else {
-    const user = await getCurrentUser();
-    if (!user?.id) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    userId = user.id;
+  const userId = await resolveAppealUserId(request, serviceClient);
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   let rawBody: unknown;
@@ -148,7 +179,7 @@ export async function POST(request: NextRequest) {
   }
 
   const nowIso = new Date().toISOString();
-  const { error: updateErr } = await serviceClient
+  const { data: updatedCase, error: updateErr } = await serviceClient
     .from('moderation_cases')
     .update({
       appeal_status: 'submitted',
@@ -157,13 +188,23 @@ export async function POST(request: NextRequest) {
       appeal_submitted_at: nowIso,
       status: 'appealed',
     })
-    .eq('id', caseId);
+    .eq('id', caseId)
+    .eq('appeal_status', 'none')
+    .select('id')
+    .maybeSingle();
 
   if (updateErr) {
     return NextResponse.json({ error: 'Failed to submit appeal.' }, { status: 500 });
   }
 
-  await serviceClient.from('audit_logs').insert({
+  if (!updatedCase) {
+    return NextResponse.json(
+      { error: 'An appeal has already been submitted or decided for this case.' },
+      { status: 409 }
+    );
+  }
+
+  const { error: auditErr } = await serviceClient.from('audit_logs').insert({
     actor_id: userId,
     action: 'appeal.submitted',
     entity_type: 'moderation_cases',
@@ -174,6 +215,13 @@ export async function POST(request: NextRequest) {
       submitted_at: nowIso,
     },
   });
+
+  if (auditErr) {
+    logger.error('[api/v1/moderation/appeals] Failed to insert audit_logs record', auditErr, {
+      userId,
+      caseId,
+    });
+  }
 
   return NextResponse.json(
     {

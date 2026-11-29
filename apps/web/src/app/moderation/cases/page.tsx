@@ -32,7 +32,7 @@ export default async function WebModerationCasesPage({
 }: {
   searchParams: Promise<{ status?: string; page?: string }>;
 }) {
-  const auth = await getAuthorizedUser(['moderator', 'admin', 'management', 'superadmin']);
+  const auth = await getAuthorizedUser(['moderator', 'admin', 'management', 'superadmin', 'super_admin']);
   if (!auth.isLoggedIn) {
     redirect('/login?next=/moderation/cases');
   }
@@ -46,6 +46,7 @@ export default async function WebModerationCasesPage({
       />
     );
   }
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(auth.role);
 
   const supabase = await createServiceSupabaseClient();
   if (!supabase) {
@@ -66,6 +67,10 @@ export default async function WebModerationCasesPage({
     .select('id, target_type, priority, status, ai_recommendation, created_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(offset, offset + PAGE_SIZE - 1);
+
+  if (!isSuperAdmin) {
+    query = query.eq('is_csam_redacted', false);
+  }
 
   if (statusFilter !== 'all' && VALID_STATUSES.includes(statusFilter as typeof VALID_STATUSES[number])) {
     query = query.eq('status', statusFilter);

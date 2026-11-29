@@ -117,11 +117,15 @@ export function computeByteFingerprintHash(bytes: Uint8Array): string {
   return bits.toString(16).padStart(16, '0');
 }
 
+const HEX_64_REGEX = /^[0-9a-f]{16}$/i;
+
 /**
- * Computes bitwise Hamming distance between two equal-length hexadecimal hashes.
+ * Computes bitwise Hamming distance between two 16-char (64-bit) hexadecimal hashes.
+ * Returns 64 (max distance / safe mismatch) on malformed or mismatched inputs.
  */
 export function hammingDistanceHex(a: string, b: string): number {
-  if (a.length !== b.length || a.length === 0) return Number.POSITIVE_INFINITY;
+  if (typeof a !== 'string' || typeof b !== 'string') return 64;
+  if (!HEX_64_REGEX.test(a) || !HEX_64_REGEX.test(b)) return 64;
   const x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
   let v = x;
   let dist = 0;

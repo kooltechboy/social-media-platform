@@ -11,6 +11,7 @@ import {
   fetchBlockedAndMutedIds,
   ensureUgcTermsAccepted,
   acceptMobileUgcTerms,
+  screenMobilePublishText,
 } from '../../apps/mobile/src/lib/safety';
 
 function createMockSupabase(overrides?: {
@@ -402,6 +403,101 @@ describe('Mobile App Store UGC Safety Compliance (Apple 1.2 & Google Play)', () 
       expect(messagesContent).toContain('if (convRes.error || !convRes.data)');
       expect(messagesContent).toContain('if (peerError)');
       expect(messagesContent).toContain('No Reportable Content Yet');
+    });
+
+    it('wires ExploreScreen suppression + SafetyActionSheet, SafetyActionSheet iOS Alert defer, HomeScreen stories/products filtering, and mobile text screening + UGC terms parity across Create/Home/Feeds/Reels/Messages', async () => {
+      const exploreContent = fs.readFileSync(path.join(mobileRoot, 'screens/ExploreScreen.tsx'), 'utf-8');
+      expect(exploreContent).toContain(".eq('is_hidden', false)");
+      expect(exploreContent).toContain('fetchBlockedAndMutedIds');
+      expect(exploreContent).toContain('safetyFilters.error');
+      expect(exploreContent).toContain('SafetyActionSheet');
+
+      const sheetContent = fs.readFileSync(path.join(mobileRoot, 'components/SafetyActionSheet.tsx'), 'utf-8');
+      expect(sheetContent).toContain('setTimeout(');
+
+      const homeContent = fs.readFileSync(path.join(mobileRoot, 'screens/HomeScreen.tsx'), 'utf-8');
+      expect(homeContent).toContain('s.author_id');
+      expect(homeContent).toContain('prod.seller_id');
+
+      for (const relPath of [
+        'screens/CreateScreen.tsx',
+        'screens/HomeScreen.tsx',
+        'screens/FeedsScreen.tsx',
+        'screens/ReelsScreen.tsx',
+        'screens/MessagesScreen.tsx',
+      ]) {
+        const src = fs.readFileSync(path.join(mobileRoot, relPath), 'utf-8');
+        expect(src, `${relPath} must check ensureUgcTermsAccepted`).toContain('ensureUgcTermsAccepted');
+        expect(src, `${relPath} must render UgcTermsModal`).toContain('UgcTermsModal');
+        expect(src, `${relPath} must call screenMobilePublishText`).toContain('screenMobilePublishText');
+      }
+
+      // screenMobilePublishText fails closed when unauthenticated or endpoint rejects
+      const origFetch = globalThis.fetch;
+      try {
+        const unauthScreen = await screenMobilePublishText({
+          surface: 'post',
+          text: 'Hello island',
+          apiBaseUrl: 'https://api.tukubi.test',
+        });
+        expect(unauthScreen.ok).toBe(false);
+        expect(unauthScreen.decision).toBe('restrict');
+
+        // Mock active session for fetch checks
+        const { supabase: mobSb } = await import('../../apps/mobile/src/lib/supabase');
+        vi.spyOn(mobSb.auth, 'getSession').mockResolvedValue({
+          data: { session: { access_token: 'mob-jwt' } as any },
+          error: null,
+        });
+
+        globalThis.fetch = vi.fn(async () =>
+          Response.json({ status: 'allow', decision: 'allow' }, { status: 200 })
+        ) as any;
+        const allowRes = await screenMobilePublishText({
+          surface: 'comment',
+          text: 'Nice vibe!',
+          apiBaseUrl: 'https://api.tukubi.test',
+        });
+        expect(allowRes.ok).toBe(true);
+        expect(allowRes.decision).toBe('allow');
+
+        globalThis.fetch = vi.fn(async () =>
+          Response.json({ status: 'review', decision: 'review', message: 'Held' }, { status: 200 })
+        ) as any;
+        const reviewRes = await screenMobilePublishText({
+          surface: 'post',
+          text: 'Suspicious link',
+          apiBaseUrl: 'https://api.tukubi.test',
+        });
+        expect(reviewRes.ok).toBe(true);
+        expect(reviewRes.decision).toBe('review');
+
+        globalThis.fetch = vi.fn(async () =>
+          Response.json({ status: 'rejected', decision: 'restrict', csamDetected: true, error: 'Blocked' }, { status: 422 })
+        ) as any;
+        const blockRes = await screenMobilePublishText({
+          surface: 'message',
+          text: 'bad text',
+          apiBaseUrl: 'https://api.tukubi.test',
+        });
+        expect(blockRes.ok).toBe(false);
+        expect(blockRes.decision).toBe('restrict');
+        expect(blockRes.csamDetected).toBe(true);
+
+        globalThis.fetch = vi.fn(async () => {
+          throw new Error('offline');
+        }) as any;
+        const errRes = await screenMobilePublishText({
+          surface: 'post',
+          text: 'Hello',
+          apiBaseUrl: 'https://api.tukubi.test',
+        });
+        expect(errRes.ok).toBe(false);
+        expect(errRes.decision).toBe('restrict');
+      } finally {
+        globalThis.fetch = origFetch;
+        vi.restoreAllMocks();
+      }
     });
   });
 });

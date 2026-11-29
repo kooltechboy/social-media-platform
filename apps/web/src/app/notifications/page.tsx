@@ -38,7 +38,13 @@ function NotificationIcon({ kind }: { kind: string }) {
   if (kind === 'friend_accepted') return <UserCheck className={`${cls} text-emerald-400`} />;
   if (kind === 'payment' || kind === 'creator_tip' || kind === 'live_gift') return <Wallet className={`${cls} text-brand-sunriseCoral`} />;
   if (kind === 'event_reminder') return <Calendar className={`${cls} text-brand-goldenHour`} />;
-  if (kind === 'moderation_resolved' || kind === 'appeal_outcome') return <ShieldCheck className={`${cls} text-brand-caribbeanSea`} />;
+  if (
+    kind === 'moderation_resolved' ||
+    kind === 'appeal_outcome' ||
+    kind === 'moderation_action'
+  ) {
+    return <ShieldCheck className={`${cls} text-brand-caribbeanSea`} />;
+  }
   return <Bell className={`${cls} text-brand-sandstone/60`} />;
 }
 
@@ -67,10 +73,27 @@ function notificationActionText(n: DBNotification): string {
       return n.payload?.event_title ? `Upcoming event: ${n.payload.event_title}` : 'You have an upcoming event';
     case 'moderation_resolved':
       return 'Your moderation appeal has been resolved';
-    case 'appeal_outcome':
-      return n.payload?.outcome === 'upheld'
-        ? 'Your appeal was reviewed and upheld in your favor'
-        : 'Your appeal has been reviewed';
+    case 'moderation_action': {
+      const decision = n.payload?.decision || n.payload?.action || 'reviewed';
+      const targetType = n.payload?.target_type || 'content';
+      if (decision === 'remove' || decision === 'restrict') {
+        return `Moderation notice: your ${targetType} was ${decision === 'remove' ? 'removed' : 'restricted'} under TUKUBI Community Guidelines.`;
+      }
+      if (decision === 'allow') {
+        return `Moderation notice: your ${targetType} was approved and restored.`;
+      }
+      return `Moderation notice: a ${decision} action was recorded for your ${targetType}.`;
+    }
+    case 'appeal_outcome': {
+      const decision = n.payload?.decision ?? n.payload?.outcome;
+      if (decision === 'overturned') {
+        return 'Appeal approved — content restored';
+      }
+      if (decision === 'upheld') {
+        return 'Appeal reviewed — original decision upheld';
+      }
+      return 'Your appeal has been reviewed';
+    }
     default:
       return n.payload?.message ?? 'sent you a notification';
   }
@@ -261,6 +284,16 @@ export default async function NotificationsPage() {
                     className="inline-flex items-center gap-1.5 text-xs md:text-sm font-black text-emerald-400 hover:underline mt-1 min-h-[36px] md:min-h-[40px]"
                   >
                     View Friend Profile →
+                  </Link>
+                )}
+                {(notification.kind === 'moderation_action' ||
+                  notification.kind === 'appeal_outcome' ||
+                  notification.kind === 'moderation_resolved') && (
+                  <Link
+                    href="/settings/moderation"
+                    className="inline-flex items-center gap-1.5 text-xs md:text-sm font-black text-brand-caribbeanSea hover:underline mt-1 min-h-[36px] md:min-h-[40px]"
+                  >
+                    Review Moderation &amp; Appeals →
                   </Link>
                 )}
                 <span className="text-xs md:text-sm text-brand-sandstone/50 font-medium block pt-0.5">

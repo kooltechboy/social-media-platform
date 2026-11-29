@@ -32,9 +32,14 @@ import {
 } from '../lib/format';
 import { resolveReelMediaUrl } from '../lib/mediaUpload';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
+  UGC_TERMS_VERSION,
+  acceptMobileUgcTerms,
   buildExcludedAuthorIdSet,
+  ensureUgcTermsAccepted,
   fetchBlockedAndMutedIds,
+  screenMobilePublishText,
   type MobileReportTargetType,
 } from '../lib/safety';
 export { resolveReelMediaUrl };
@@ -132,6 +137,8 @@ export function ReelsScreen({ navigation, route }: any = {}) {
   const [submittingComment, setSubmittingComment] = useState(false);
   const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
   const excludedAuthorIdsRef = useRef<Set<string>>(new Set());
+  const [ugcModalVisible, setUgcModalVisible] = useState(false);
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -622,6 +629,81 @@ export function ReelsScreen({ navigation, route }: any = {}) {
     loadComments(reelId);
   };
 
+  const submitScreenedComment = async (userId: string, trimmed: string) => {
+    const screenRes = await screenMobilePublishText({ surface: 'comment', text: trimmed });
+    if (!screenRes.ok) {
+      if (screenRes.termsRequired) {
+        setPendingUserId(userId);
+        setUgcModalVisible(true);
+        return;
+      }
+      Alert.alert('Comment Blocked', screenRes.error || 'Comment violates Tukubi Safety Policies.');
+      return;
+    }
+
+    const isHiddenHold = screenRes.decision === 'review';
+    const { data, error } = await supabase
+      .from('comments')
+      .insert({
+        video_id: activeReelId,
+        author_id: userId,
+        content: trimmed,
+        is_hidden: isHiddenHold,
+      })
+      .select(`
+        id,
+        video_id,
+        author_id,
+        content,
+        created_at,
+        profiles:author_id (
+          id,
+          username,
+          display_name,
+          avatar_url
+        )
+      `)
+      .single();
+
+    if (error) throw error;
+
+    if (isMountedRef.current) {
+      setNewComment('');
+    }
+
+    if (isHiddenHold) {
+      Alert.alert(
+        'Held for Safety Review',
+        screenRes.message || 'Your comment has been held for safety review.'
+      );
+      return;
+    }
+
+    if (data && isMountedRef.current) {
+      const createdComment: CommentItem = {
+        id: String((data as any).id),
+        video_id: String((data as any).video_id),
+        author_id: String((data as any).author_id),
+        content: (data as any).content,
+        created_at: (data as any).created_at,
+        profiles: firstRelation((data as any).profiles),
+      };
+      setComments((prev) => [...prev, createdComment]);
+      setReels((curr) =>
+        curr.map((r) =>
+          r.id === activeReelId
+            ? { ...r, comments_count: (r.comments_count || 0) + 1 }
+            : r
+        )
+      );
+      await supabase.rpc('increment_video_counter', {
+        p_video_id: activeReelId,
+        p_column: 'comments_count',
+        p_delta: 1,
+      });
+    }
+  };
+
   const submitComment = async () => {
     const trimmed = newComment.trim();
     if (!trimmed || !activeReelId || submittingComment) return;
@@ -635,54 +717,18 @@ export function ReelsScreen({ navigation, route }: any = {}) {
       }
       setCurrentUserId(userId);
 
-      const { data, error } = await supabase
-        .from('comments')
-        .insert({
-          video_id: activeReelId,
-          author_id: userId,
-          content: trimmed,
-        })
-        .select(`
-          id,
-          video_id,
-          author_id,
-          content,
-          created_at,
-          profiles:author_id (
-            id,
-            username,
-            display_name,
-            avatar_url
-          )
-        `)
-        .single();
-
-      if (error) throw error;
-
-      if (data && isMountedRef.current) {
-        const createdComment: CommentItem = {
-          id: String((data as any).id),
-          video_id: String((data as any).video_id),
-          author_id: String((data as any).author_id),
-          content: (data as any).content,
-          created_at: (data as any).created_at,
-          profiles: firstRelation((data as any).profiles),
-        };
-        setComments((prev) => [...prev, createdComment]);
-        setNewComment('');
-        setReels((curr) =>
-          curr.map((r) =>
-            r.id === activeReelId
-              ? { ...r, comments_count: (r.comments_count || 0) + 1 }
-              : r
-          )
-        );
-        await supabase.rpc('increment_video_counter', {
-          p_video_id: activeReelId,
-          p_column: 'comments_count',
-          p_delta: 1,
-        });
+      const termsStatus = await ensureUgcTermsAccepted(supabase, userId);
+      if (termsStatus.error) {
+        Alert.alert('Safety Verification Failed', termsStatus.error);
+        return;
       }
+      if (!termsStatus.accepted) {
+        setPendingUserId(userId);
+        setUgcModalVisible(true);
+        return;
+      }
+
+      await submitScreenedComment(userId, trimmed);
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to post comment.');
     } finally {
@@ -690,6 +736,34 @@ export function ReelsScreen({ navigation, route }: any = {}) {
         setSubmittingComment(false);
       }
     }
+  };
+
+  const handleAcceptUgcTerms = async () => {
+    const actorId = pendingUserId || currentUserId || (await getCurrentUserId());
+    if (!actorId) {
+      return { success: false, error: 'Please sign in to accept the Community Guidelines.' };
+    }
+    const res = await acceptMobileUgcTerms(supabase, actorId, UGC_TERMS_VERSION);
+    if (!res.success) {
+      return { success: false, error: res.error || 'Could not save acceptance.' };
+    }
+    setUgcModalVisible(false);
+    setPendingUserId(null);
+
+    const trimmed = newComment.trim();
+    if (trimmed && activeReelId) {
+      setSubmittingComment(true);
+      try {
+        await submitScreenedComment(actorId, trimmed);
+      } catch (err: any) {
+        Alert.alert('Error', err?.message || 'Failed to post comment.');
+      } finally {
+        if (isMountedRef.current) {
+          setSubmittingComment(false);
+        }
+      }
+    }
+    return { success: true };
   };
 
   const handleViewableItemsChanged = useCallback(
@@ -1431,6 +1505,15 @@ export function ReelsScreen({ navigation, route }: any = {}) {
           });
           setReels((prev) => prev.filter((r) => r.creator_id !== blockedUserId));
           setComments((prev) => prev.filter((c) => c.author_id !== blockedUserId));
+        }}
+      />
+
+      <UgcTermsModal
+        visible={ugcModalVisible}
+        onAccept={handleAcceptUgcTerms}
+        onCancel={() => {
+          setUgcModalVisible(false);
+          setPendingUserId(null);
         }}
       />
     </View>

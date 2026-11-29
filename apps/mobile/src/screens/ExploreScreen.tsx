@@ -23,7 +23,13 @@ import {
   initialsOf,
 } from '../lib/format';
 import { useTerritories, type Territory } from '../lib/territories';
-import { supabase } from '../lib/supabase';
+import { supabase, getCurrentUserId } from '../lib/supabase';
+import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import {
+  buildExcludedAuthorIdSet,
+  fetchBlockedAndMutedIds,
+  type MobileReportTargetType,
+} from '../lib/safety';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -50,17 +56,20 @@ interface ProfileResult {
 
 interface PostResult {
   id: string;
+  author_id?: string;
   content: string;
   media_urls?: string[];
   likes_count: number;
   comments_count: number;
   created_at: string;
   profiles?: {
+    id?: string;
     username?: string;
     full_name?: string;
     avatar_url?: string;
     is_verified?: boolean;
   } | Array<{
+    id?: string;
     username?: string;
     full_name?: string;
     avatar_url?: string;
@@ -70,6 +79,7 @@ interface PostResult {
 
 interface ProductResult {
   id: string;
+  seller_id?: string;
   title: string;
   description?: string;
   price_minor: number;
@@ -102,10 +112,39 @@ export function ExploreScreen({ navigation }: any) {
   const [products, setProducts] = useState<ProductResult[]>([]);
   const [sounds, setSounds] = useState<SoundResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
+  const [safetyTarget, setSafetyTarget] = useState<{
+    targetType: MobileReportTargetType;
+    targetId: string;
+    targetAuthorId?: string | null;
+    targetAuthorName?: string | null;
+  } | null>(null);
 
   const fetchDiscoveryData = useCallback(async () => {
     setLoading(true);
     try {
+      const signedInUserId = await getCurrentUserId();
+      setCurrentUserId(signedInUserId);
+      const safetyFilters = await fetchBlockedAndMutedIds(supabase, signedInUserId);
+      if (safetyFilters.error) {
+        setSafetyFilterError(
+          `Safety filters could not be loaded (${safetyFilters.error}). Discovery is paused until block & mute preferences are verified.`
+        );
+        setProfiles([]);
+        setPosts([]);
+        setProducts([]);
+        setSounds([]);
+        return;
+      }
+      setSafetyFilterError(null);
+      const excludedSet = buildExcludedAuthorIdSet(
+        safetyFilters.blockedIds,
+        safetyFilters.mutedIds
+      );
+      setExcludedAuthorIds(excludedSet);
+
       let profilesQuery = supabase
         .from('profiles')
         .select('id, username, full_name, avatar_url, country, island, headline, is_verified')
@@ -116,36 +155,49 @@ export function ExploreScreen({ navigation }: any) {
         );
       }
       const { data: profData } = await profilesQuery;
-      if (profData) setProfiles(profData);
+      if (profData) {
+        setProfiles(profData.filter((p) => !excludedSet.has(p.id)));
+      }
 
       let postsQuery = supabase
         .from('posts')
         .select(`
           id,
+          author_id,
           content,
           media_urls,
           likes_count,
           comments_count,
           created_at,
           profiles:author_id (
+            id,
             username,
             full_name,
             avatar_url,
             is_verified
           )
         `)
+        .eq('is_hidden', false)
         .order('created_at', { ascending: false })
         .limit(10);
       if (selectedCountry) {
         postsQuery = postsQuery.eq('country_code', selectedCountry.iso);
       }
       const { data: postData } = await postsQuery;
-      if (postData) setPosts(postData as unknown as PostResult[]);
+      if (postData) {
+        setPosts(
+          (postData as unknown as PostResult[]).filter((item) => {
+            const p = firstRelation(item.profiles);
+            const authorId = item.author_id || p?.id;
+            return !authorId || !excludedSet.has(authorId);
+          })
+        );
+      }
 
       let productsQuery = supabase
         .from('products')
         .select(
-          'id, title, description, price_minor, currency, condition, location_city, location_country_iso, marketplace_product_media(media_url)'
+          'id, seller_id, title, description, price_minor, currency, condition, location_city, location_country_iso, marketplace_product_media(media_url)'
         )
         .eq('status', 'active')
         .order('created_at', { ascending: false })
@@ -156,7 +208,13 @@ export function ExploreScreen({ navigation }: any) {
         );
       }
       const { data: prodData } = await productsQuery;
-      if (prodData) setProducts(prodData as unknown as ProductResult[]);
+      if (prodData) {
+        setProducts(
+          (prodData as unknown as ProductResult[]).filter(
+            (prod) => !prod.seller_id || !excludedSet.has(prod.seller_id)
+          )
+        );
+      }
 
       const { data: soundData } = await supabase
         .from('sounds')
@@ -187,13 +245,34 @@ export function ExploreScreen({ navigation }: any) {
     setLoading(true);
 
     try {
+      const signedInUserId = currentUserId || (await getCurrentUserId());
+      const safetyFilters = await fetchBlockedAndMutedIds(supabase, signedInUserId);
+      if (safetyFilters.error) {
+        setSafetyFilterError(
+          `Safety filters could not be loaded (${safetyFilters.error}). Search results are paused until block & mute preferences are verified.`
+        );
+        setProfiles([]);
+        setPosts([]);
+        setProducts([]);
+        setSounds([]);
+        return;
+      }
+      setSafetyFilterError(null);
+      const excludedSet = buildExcludedAuthorIdSet(
+        safetyFilters.blockedIds,
+        safetyFilters.mutedIds
+      );
+      setExcludedAuthorIds(excludedSet);
+
       if (targetTab === 'all' || targetTab === 'people') {
         const { data: profData } = await supabase
           .from('profiles')
           .select('id, username, full_name, avatar_url, country, island, headline, is_verified')
           .or(`username.ilike.%${q}%,full_name.ilike.%${q}%`)
           .limit(15);
-        if (profData) setProfiles(profData);
+        if (profData) {
+          setProfiles(profData.filter((p) => !excludedSet.has(p.id)));
+        }
       }
 
       if (targetTab === 'all' || targetTab === 'posts') {
@@ -201,33 +280,50 @@ export function ExploreScreen({ navigation }: any) {
           .from('posts')
           .select(`
             id,
+            author_id,
             content,
             media_urls,
             likes_count,
             comments_count,
             created_at,
             profiles:author_id (
+              id,
               username,
               full_name,
               avatar_url,
               is_verified
             )
           `)
+          .eq('is_hidden', false)
           .ilike('content', `%${q}%`)
           .limit(15);
-        if (postData) setPosts(postData as unknown as PostResult[]);
+        if (postData) {
+          setPosts(
+            (postData as unknown as PostResult[]).filter((item) => {
+              const p = firstRelation(item.profiles);
+              const authorId = item.author_id || p?.id;
+              return !authorId || !excludedSet.has(authorId);
+            })
+          );
+        }
       }
 
       if (targetTab === 'all' || targetTab === 'market') {
         const { data: prodData } = await supabase
           .from('products')
           .select(
-            'id, title, description, price_minor, currency, condition, location_city, location_country_iso, marketplace_product_media(media_url)'
+            'id, seller_id, title, description, price_minor, currency, condition, location_city, location_country_iso, marketplace_product_media(media_url)'
           )
           .eq('status', 'active')
           .or(`title.ilike.%${q}%,description.ilike.%${q}%`)
           .limit(15);
-        if (prodData) setProducts(prodData as unknown as ProductResult[]);
+        if (prodData) {
+          setProducts(
+            (prodData as unknown as ProductResult[]).filter(
+              (prod) => !prod.seller_id || !excludedSet.has(prod.seller_id)
+            )
+          );
+        }
       }
 
       if (targetTab === 'all' || targetTab === 'sounds') {
@@ -390,6 +486,21 @@ export function ExploreScreen({ navigation }: any) {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={TOKENS.teal} />
         }
       >
+        {safetyFilterError ? (
+          <View style={styles.safetyErrorBanner}>
+            <Ionicons name="shield-outline" size={18} color={TOKENS.danger} />
+            <Text style={styles.safetyErrorText}>{safetyFilterError}</Text>
+            <TouchableOpacity
+              style={styles.safetyRetryBtn}
+              onPress={onRefresh}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading safety filters"
+            >
+              <Text style={styles.safetyRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {loading && !refreshing ? (
           <View style={styles.centerLoading}>
             <ActivityIndicator size="large" color={TOKENS.teal} />
@@ -591,6 +702,7 @@ export function ExploreScreen({ navigation }: any) {
                   const author = firstRelation(post.profiles);
                   const authorName = profileLabel(author) || 'Member';
                   const authorHandle = profileHandle(author);
+                  const authorId = post.author_id || author?.id || null;
                   const formattedDate = timeAgo(post.created_at);
 
                   return (
@@ -618,6 +730,21 @@ export function ExploreScreen({ navigation }: any) {
                             {authorHandle} · {formattedDate}
                           </Text>
                         </View>
+                        <TouchableOpacity
+                          style={styles.safetyTriggerBtn}
+                          onPress={() =>
+                            setSafetyTarget({
+                              targetType: 'post',
+                              targetId: post.id,
+                              targetAuthorId: authorId,
+                              targetAuthorName: authorName,
+                            })
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel="Report or block user"
+                        >
+                          <Ionicons name="ellipsis-horizontal" size={18} color={TOKENS.textMuted} />
+                        </TouchableOpacity>
                       </View>
                       <Text style={styles.postContent}>{post.content}</Text>
                       {post.media_urls && post.media_urls.length > 0 && (
@@ -644,7 +771,8 @@ export function ExploreScreen({ navigation }: any) {
             )}
 
             {/* EMPTY STATE */}
-            {profiles.length === 0 &&
+            {!safetyFilterError &&
+              profiles.length === 0 &&
               posts.length === 0 &&
               products.length === 0 &&
               sounds.length === 0 && (
@@ -663,6 +791,33 @@ export function ExploreScreen({ navigation }: any) {
           </>
         )}
       </ScrollView>
+
+      <SafetyActionSheet
+        visible={Boolean(safetyTarget)}
+        onClose={() => setSafetyTarget(null)}
+        targetType={safetyTarget?.targetType || 'post'}
+        targetId={safetyTarget?.targetId || ''}
+        targetAuthorId={safetyTarget?.targetAuthorId}
+        targetAuthorName={safetyTarget?.targetAuthorName}
+        currentUserId={currentUserId}
+        onReported={({ targetId }) => {
+          setPosts((prev) => prev.filter((p) => p.id !== targetId));
+        }}
+        onBlocked={(blockedId) => {
+          const next = new Set(excludedAuthorIds);
+          next.add(blockedId);
+          setExcludedAuthorIds(next);
+          setProfiles((prev) => prev.filter((p) => p.id !== blockedId));
+          setPosts((prev) =>
+            prev.filter((p) => {
+              const rel = firstRelation(p.profiles);
+              const aid = p.author_id || rel?.id;
+              return !aid || aid !== blockedId;
+            })
+          );
+          setProducts((prev) => prev.filter((prod) => prod.seller_id !== blockedId));
+        }}
+      />
     </View>
   );
 }
@@ -1120,5 +1275,43 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     textAlign: 'center',
     lineHeight: 19,
+  },
+  safetyTriggerBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: TOKENS.danger,
+  },
+  safetyErrorText: {
+    flex: 1,
+    color: TOKENS.textPrimary,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  safetyRetryBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyRetryText: {
+    color: TOKENS.actionText,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

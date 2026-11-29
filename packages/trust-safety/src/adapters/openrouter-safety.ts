@@ -22,11 +22,13 @@ export class OpenRouterSafetyAdapter implements TextSafetyAdapter {
   public readonly name = 'openrouter_safety';
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly timeoutMs: number;
 
-  public constructor(config: { apiKey?: string; model?: string } = {}) {
+  public constructor(config: { apiKey?: string; model?: string; timeoutMs?: number } = {}) {
     this.apiKey = config.apiKey || readEnv('OPENROUTER_API_KEY');
     this.model =
       config.model || readEnv('OPENROUTER_DEFAULT_MODEL') || 'meta-llama/llama-3.3-70b-instruct:free';
+    this.timeoutMs = config.timeoutMs ?? 10_000;
   }
 
   public get isConfigured(): boolean {
@@ -37,7 +39,7 @@ export class OpenRouterSafetyAdapter implements TextSafetyAdapter {
     if (!this.isConfigured || !req.text.trim()) return null;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
@@ -60,7 +62,6 @@ export class OpenRouterSafetyAdapter implements TextSafetyAdapter {
         }),
         signal: controller.signal,
       });
-      clearTimeout(timer);
       if (!res.ok) return null;
       const payload = (await res.json()) as OpenRouterChatResponse;
       const raw = String(payload?.choices?.[0]?.message?.content || '').trim();
@@ -79,8 +80,9 @@ export class OpenRouterSafetyAdapter implements TextSafetyAdapter {
         provider: this.name,
       };
     } catch {
-      clearTimeout(timer);
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

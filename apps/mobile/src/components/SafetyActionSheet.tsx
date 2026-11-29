@@ -111,12 +111,14 @@ export function SafetyActionSheet({
         autoHidden: result.autoHidden,
       });
       onClose();
-      Alert.alert(
-        'Report Submitted',
-        result.duplicate
-          ? 'Your report is already on file with our Trust & Safety team.'
-          : 'Thank you. Our Trust & Safety team will review this within 24 hours.'
-      );
+      setTimeout(() => {
+        Alert.alert(
+          'Report Submitted',
+          result.duplicate
+            ? 'Your report is already on file with our Trust & Safety team.'
+            : 'Thank you. Our Trust & Safety team will review this within 24 hours.'
+        );
+      }, 150);
     } finally {
       setSubmitting(false);
     }
@@ -147,10 +149,12 @@ export function SafetyActionSheet({
 
       onBlocked?.(targetAuthorId);
       onClose();
-      Alert.alert(
-        'User Blocked',
-        `You will no longer see posts, reels, or messages from ${authorDisplay}.`
-      );
+      setTimeout(() => {
+        Alert.alert(
+          'User Blocked',
+          `You will no longer see posts, reels, or messages from ${authorDisplay}.`
+        );
+      }, 150);
     } finally {
       setSubmitting(false);
     }

@@ -68,6 +68,7 @@ export default async function RootPage(props: RootPageProps) {
           .select('id, title, duration_seconds, view_count, profiles(id, display_name, username, avatar_url)')
           .eq('video_kind', 'reel')
           .eq('visibility', 'public')
+          .eq('moderation_status', 'approved')
           .order('view_count', { ascending: false })
           .limit(4),
         supabase

@@ -100,7 +100,10 @@ export class SafetyPipelineOrchestrator {
           anyVisualSucceeded = true;
           activeProvider = activeProvider ? `${activeProvider}+${adapter.name}` : adapter.name;
           if (res.referenceId && !referenceId) referenceId = res.referenceId;
-          if (res.csamDetected) csamDetected = true;
+          if (res.csamDetected === true) {
+            csamDetected = true;
+            mergedSignals.csam = Math.max(mergedSignals.csam ?? 0, 1);
+          }
           (Object.keys(res.signals) as Array<keyof ContentSignals>).forEach((k) => {
             const v = res.signals[k];
             if (typeof v === 'number') {
@@ -144,13 +147,18 @@ export class SafetyPipelineOrchestrator {
 
   public async scanText(req: TextScanInput): Promise<MediaScanOutcome> {
     const res = await scanTextAndUrls(req, this.textAdapter);
-    const evaluation = this.riskEngine.evaluate(res.signals);
+    const signals: ContentSignals = { ...res.signals };
+    let csamDetected = res.csamDetected === true;
+    if (csamDetected) {
+      signals.csam = Math.max(signals.csam ?? 0, 1);
+    }
+    const evaluation = this.riskEngine.evaluate(signals);
     return {
       sha256Hex: computeSha256Hex(new TextEncoder().encode(req.text || '')),
       perceptualHash: null,
-      signals: res.signals,
+      signals,
       evaluation,
-      csamDetected: evaluation.csamDetected,
+      csamDetected: csamDetected || evaluation.csamDetected,
       detectorProvider: res.provider,
     };
   }

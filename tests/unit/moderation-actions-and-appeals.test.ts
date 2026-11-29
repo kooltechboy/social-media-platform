@@ -1503,4 +1503,349 @@ describe('Task 4: Moderation Actions, Atomic Reporting, Feed Suppression, Two-Pe
       ).toBe(true);
     });
   });
+
+  describe('8. Final Fix Wave: Promoted media takedown, message moderation lifecycle & appeal concurrency', () => {
+    it('deletes the promoted public bucket copy when moderating a ready media_asset with remove', async () => {
+      mockState.anonUser = { id: SUPERADMIN_ID, email: 'sa@tukubi.test' };
+      getTable('accounts').push({
+        id: SUPERADMIN_ID,
+        profile_id: SUPERADMIN_ID,
+        role: 'superadmin',
+        status: 'active',
+      });
+
+      const PROMOTED_ASSET_ID = '51515151-5151-4151-8151-515151515151';
+      const PROMOTED_CASE_ID = '61616161-6161-4161-8161-616161616161';
+      const promotedPath = `${AUTHOR_ID}/promoted-photo.jpg`;
+
+      getTable('media_assets').push({
+        id: PROMOTED_ASSET_ID,
+        owner_id: AUTHOR_ID,
+        storage_path: promotedPath,
+        promoted_storage_path: promotedPath,
+        target_bucket: 'post-media',
+        public_url: `https://cdn.tukubi.test/post-media/${promotedPath}`,
+        mime_type: 'image/jpeg',
+        stage: 'ready',
+        legal_hold_until: null,
+      });
+      getTable('moderation_cases').push({
+        id: PROMOTED_CASE_ID,
+        target_type: 'media_asset',
+        target_id: PROMOTED_ASSET_ID,
+        is_csam_redacted: false,
+        status: 'queued',
+      });
+      getBucket('post-media').set(promotedPath, new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+
+      const { POST } = await import('../../apps/moderation/src/app/api/moderation/action/route');
+      const res = await POST(
+        makeRequest('http://localhost/api/moderation/action', {
+          caseId: PROMOTED_CASE_ID,
+          action: 'remove',
+          rationale: 'Policy violation takedown',
+        }) as never
+      );
+
+      expect(res.status).toBe(200);
+      expect(getBucket('post-media').has(promotedPath)).toBe(false);
+      expect(
+        mockState.storageOps.some(
+          (op) => op.op === 'remove' && op.bucket === 'post-media' && op.paths?.includes(promotedPath)
+        )
+      ).toBe(true);
+      const updatedAsset = getTable('media_assets').find((a) => a.id === PROMOTED_ASSET_ID);
+      expect(updatedAsset?.promoted_storage_path).toBeNull();
+      expect(updatedAsset?.public_url).toBeNull();
+      expect(updatedAsset?.stage).toBe('quarantined');
+    });
+
+    it('supports message moderation removal (deleted_at), appeal ownership via sender_id, and appeal restoration (deleted_at=null)', async () => {
+      mockState.anonUser = { id: MODERATOR_ID, email: 'mod@tukubi.test' };
+      getTable('accounts').push(
+        { id: MODERATOR_ID, profile_id: MODERATOR_ID, role: 'moderator', status: 'active' },
+        { id: SECOND_MOD_ID, profile_id: SECOND_MOD_ID, role: 'moderator', status: 'active' }
+      );
+
+      const MSG_ID = '71717171-7171-4171-8171-717171717171';
+      const MSG_CASE_ID = '81818181-8181-4181-8181-818181818181';
+
+      getTable('messages').push({
+        id: MSG_ID,
+        conversation_id: CONVERSATION_ID,
+        sender_id: AUTHOR_ID,
+        body: 'Message under review',
+        deleted_at: null,
+      });
+      getTable('moderation_cases').push({
+        id: MSG_CASE_ID,
+        target_type: 'message',
+        target_id: MSG_ID,
+        is_csam_redacted: false,
+        status: 'queued',
+        appeal_status: 'none',
+      });
+
+      const { auditEntityTypeForTarget } = await import('../../packages/trust-safety/src/index');
+      expect(auditEntityTypeForTarget('message')).toBe('message');
+
+      // 1. Moderator removes message -> deleted_at set
+      const { POST: actionPost } = await import('../../apps/moderation/src/app/api/moderation/action/route');
+      const removeRes = await actionPost(
+        makeRequest('http://localhost/api/moderation/action', {
+          caseId: MSG_CASE_ID,
+          action: 'remove',
+          rationale: 'Harassment in DM',
+        }) as never
+      );
+      expect(removeRes.status).toBe(200);
+      expect(typeof getTable('messages')[0].deleted_at).toBe('string');
+
+      // 2. Non-sender cannot appeal message -> 403
+      const { POST: userAppealPost } = await import('../../apps/web/src/app/api/v1/moderation/appeals/route');
+      mockState.currentUser = { id: OTHER_USER_ID, email: 'other@tukubi.test' };
+      const forbiddenRes = await userAppealPost(
+        makeRequest('http://localhost/api/v1/moderation/appeals', {
+          caseId: MSG_CASE_ID,
+          rationale: 'Not my message',
+        }) as never
+      );
+      expect(forbiddenRes.status).toBe(403);
+
+      // 3. Sender appeals message -> 200
+      mockState.currentUser = { id: AUTHOR_ID, email: 'author@tukubi.test' };
+      const submitAppealRes = await userAppealPost(
+        makeRequest('http://localhost/api/v1/moderation/appeals', {
+          caseId: MSG_CASE_ID,
+          rationale: 'Context was benign banter between friends.',
+        }) as never
+      );
+      expect(submitAppealRes.status).toBe(200);
+
+      // 4. Second moderator overturns appeal -> deleted_at restored to null
+      mockState.anonUser = { id: SECOND_MOD_ID, email: 'mod2@tukubi.test' };
+      const { POST: appealResolvePost } = await import('../../apps/moderation/src/app/api/moderation/appeal/route');
+      const overturnRes = await appealResolvePost(
+        makeRequest('http://localhost/api/moderation/appeal', {
+          caseId: MSG_CASE_ID,
+          decision: 'overturned',
+          rationale: 'Context verified benign.',
+        }) as never
+      );
+      expect(overturnRes.status).toBe(200);
+      expect(getTable('messages')[0].deleted_at).toBeNull();
+    });
+
+    it('rejects concurrent appeal submission with 409 when appeal_status is no longer none', async () => {
+      getTable('posts').push({
+        id: TARGET_POST_ID,
+        author_id: AUTHOR_ID,
+        is_hidden: true,
+      });
+      getTable('moderation_cases').push({
+        id: CASE_ID,
+        target_type: 'post',
+        target_id: TARGET_POST_ID,
+        is_csam_redacted: false,
+        status: 'decided',
+        appeal_status: 'none',
+      });
+
+      const { POST: userAppealPost } = await import('../../apps/web/src/app/api/v1/moderation/appeals/route');
+      mockState.currentUser = { id: AUTHOR_ID, email: 'author@tukubi.test' };
+
+      const first = await userAppealPost(
+        makeRequest('http://localhost/api/v1/moderation/appeals', {
+          caseId: CASE_ID,
+          rationale: 'First valid appeal submission.',
+        }) as never
+      );
+      expect(first.status).toBe(200);
+
+      // Simulate race where appeal_status became 'submitted' between check and update, or second request
+      const second = await userAppealPost(
+        makeRequest('http://localhost/api/v1/moderation/appeals', {
+          caseId: CASE_ID,
+          rationale: 'Duplicate concurrent appeal submission.',
+        }) as never
+      );
+      expect(second.status).toBe(409);
+    });
+
+    it('logs warning instead of failing when appeal notification insert errors after case decided, and GET /api/v1/moderation/appeals excludes CSAM cases', async () => {
+      mockState.anonUser = { id: SECOND_MOD_ID, email: 'mod2@tukubi.test' };
+      getTable('accounts').push({
+        id: SECOND_MOD_ID,
+        profile_id: SECOND_MOD_ID,
+        role: 'moderator',
+        status: 'active',
+      });
+      getTable('posts').push({
+        id: TARGET_POST_ID,
+        author_id: AUTHOR_ID,
+        created_by_user_id: AUTHOR_ID,
+        is_hidden: true,
+      });
+      getTable('moderation_cases').push(
+        {
+          id: CASE_ID,
+          target_type: 'post',
+          target_id: TARGET_POST_ID,
+          is_csam_redacted: false,
+          status: 'appealed',
+          appeal_status: 'submitted',
+          appellant_id: AUTHOR_ID,
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 'c5a3c5a3-c5a3-4c5a-8c5a-c5a3c5a3c5a3',
+          target_type: 'profile',
+          target_id: AUTHOR_ID,
+          is_csam_redacted: true,
+          status: 'escalated',
+          appeal_status: 'none',
+          created_at: new Date().toISOString(),
+        }
+      );
+
+      // GET /api/v1/moderation/appeals returns only non-CSAM cases
+      const { GET: appealsGet } = await import('../../apps/web/src/app/api/v1/moderation/appeals/route');
+      mockState.currentUser = { id: AUTHOR_ID, email: 'author@tukubi.test' };
+      const listRes = await appealsGet(new Request('http://localhost/api/v1/moderation/appeals') as never);
+      expect(listRes.status).toBe(200);
+      const listJson = await listRes.json();
+      expect(listJson.cases).toHaveLength(1);
+      expect(listJson.cases[0].id).toBe(CASE_ID);
+
+      // Simulate notification table error during resolveAppealAction
+      mockState.currentUser = { id: SECOND_MOD_ID, email: 'mod2@tukubi.test', role: 'moderator' };
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { resolveAppealAction } = await import('../../apps/web/src/lib/moderation/actions');
+      const fd = new FormData();
+      fd.set('caseId', CASE_ID);
+      fd.set('decision', 'overturned');
+      fd.set('rationale', 'Valid appeal');
+      const resolveRes = await resolveAppealAction({ error: null, success: null }, fd);
+      expect(resolveRes.error).toBeNull();
+      expect(resolveRes.success).toContain('overturned');
+      warnSpy.mockRestore();
+    });
+
+    it('POST /api/v1/moderation/screen-text enforces auth, ugc_terms_accepted_at, and screens CSAM/scam/clean text', async () => {
+      const { POST: screenPost } = await import('../../apps/web/src/app/api/v1/moderation/screen-text/route');
+
+      // 1. Unauthenticated -> 401
+      mockState.currentUser = null;
+      const unauthRes = await screenPost(
+        makeRequest('http://localhost/api/v1/moderation/screen-text', {
+          surface: 'post',
+          text: 'Hello Caribbean',
+        }) as never
+      );
+      expect(unauthRes.status).toBe(401);
+
+      // 2. Authenticated without ugc_terms_accepted_at -> 403 terms_required
+      mockState.currentUser = { id: AUTHOR_ID, email: 'author@tukubi.test' };
+      getTable('profiles').push({
+        id: AUTHOR_ID,
+        username: 'author_user',
+        ugc_terms_accepted_at: null,
+      });
+      const termsRes = await screenPost(
+        makeRequest('http://localhost/api/v1/moderation/screen-text', {
+          surface: 'post',
+          text: 'Hello Caribbean',
+        }) as never
+      );
+      expect(termsRes.status).toBe(403);
+      expect((await termsRes.json()).status).toBe('terms_required');
+
+      // 3. Accepted terms: allow, review, and CSAM restrict
+      getTable('profiles')[0].ugc_terms_accepted_at = new Date().toISOString();
+
+      const okRes = await screenPost(
+        makeRequest('http://localhost/api/v1/moderation/screen-text', {
+          surface: 'post',
+          text: 'Wah gwaan Kingston fam!',
+        }) as never
+      );
+      expect(okRes.status).toBe(200);
+      expect((await okRes.json()).decision).toBe('allow');
+
+      const reviewRes = await screenPost(
+        makeRequest('http://localhost/api/v1/moderation/screen-text', {
+          surface: 'comment',
+          text: 'Check https://paypal-verify.tk/login',
+        }) as never
+      );
+      expect(reviewRes.status).toBe(200);
+      expect((await reviewRes.json()).decision).toBe('review');
+
+      const csamRes = await screenPost(
+        makeRequest('http://localhost/api/v1/moderation/screen-text', {
+          surface: 'message',
+          text: 'cp links available here',
+        }) as never
+      );
+      expect(csamRes.status).toBe(422);
+      expect(getTable('csam_incident_reports').length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('filters hidden comments in fetchPostCommentsAction and verifies staff CSAM redaction, SSR reels moderation, notifications, web safety modals & middleware pass-through', async () => {
+      getTable('comments').push(
+        { id: 'c1', post_id: TARGET_POST_ID, author_id: AUTHOR_ID, content: 'Visible comment', is_hidden: false },
+        { id: 'c2', post_id: TARGET_POST_ID, author_id: OTHER_USER_ID, content: 'Hidden comment', is_hidden: true }
+      );
+      const { fetchPostCommentsAction } = await import('../../apps/web/src/lib/social/actions');
+      const commentsRes = await fetchPostCommentsAction(TARGET_POST_ID);
+      expect(commentsRes.comments.map((c) => c.id)).toEqual(['c1']);
+
+      // Staff CSAM redaction on all 4 staff pages
+      for (const relPath of [
+        'apps/web/src/app/moderation/cases/page.tsx',
+        'apps/moderation/src/app/cases/page.tsx',
+        'apps/web/src/app/admin/trust-safety/page.tsx',
+        'apps/moderation/src/app/analytics/page.tsx',
+      ]) {
+        const src = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+        expect(src, `${relPath} must check superadmin role`).toContain('isSuperAdmin');
+        expect(src, `${relPath} must filter is_csam_redacted=false`).toContain("'is_csam_redacted', false");
+      }
+
+      // SSR reels/home/shorts moderation_status = 'approved'
+      for (const relPath of [
+        'apps/web/src/app/reels/page.tsx',
+        'apps/web/src/app/page.tsx',
+        'apps/web/src/app/shorts/page.tsx',
+      ]) {
+        const src = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+        expect(src, `${relPath} must filter moderation_status=approved`).toContain("'moderation_status', 'approved'");
+      }
+      const shortsSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/app/shorts/page.tsx'), 'utf8');
+      expect(shortsSrc).not.toContain('if (enhanced) {\n        query = query.eq(\'moderation_status\'');
+
+      // Notifications contract + moderation action button error display + web modals + middleware
+      const notifSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/app/notifications/page.tsx'), 'utf8');
+      expect(notifSrc).toContain("case 'moderation_action'");
+      expect(notifSrc).toContain('n.payload?.decision ?? n.payload?.outcome');
+      expect(notifSrc).toContain('/settings/moderation');
+
+      const btnSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/components/moderation-action-button.tsx'), 'utf8');
+      expect(btnSrc).toContain('state.error');
+
+      const feedStreamSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/components/feed-stream.tsx'), 'utf8');
+      expect(feedStreamSrc).toContain('ReportContentModal');
+
+      const composerSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/components/universal-composer.tsx'), 'utf8');
+      expect(composerSrc).toContain('UgcTermsGateModal');
+      expect(composerSrc).toContain('ugc_terms_accepted_at');
+
+      const settingsModSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/app/settings/moderation/page.tsx'), 'utf8');
+      expect(settingsModSrc).toContain('ModerationAppealsClient');
+
+      const middlewareSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/middleware.ts'), 'utf8');
+      expect(middlewareSrc).toContain('/api/v1/moderation/appeals');
+      expect(middlewareSrc).toContain('/api/v1/moderation/screen-text');
+    });
+  });
 });

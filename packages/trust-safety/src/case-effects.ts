@@ -1,4 +1,4 @@
-export type CaseTargetType = 'post' | 'comment' | 'video' | 'media_asset' | 'profile' | string;
+export type CaseTargetType = 'post' | 'comment' | 'video' | 'media_asset' | 'profile' | 'message' | string;
 
 export interface ModerationStorageBucketLike {
   download(path: string): Promise<{ data: any; error: { message?: string } | null }>;
@@ -54,12 +54,28 @@ export async function resolveTargetOwnerId(
 ): Promise<string | null> {
   if (targetType === 'profile') return targetId;
   if (targetType === 'post') {
-    const { data } = await supabase.from('posts').select('author_id').eq('id', targetId).maybeSingle();
-    return data?.author_id ?? fallbackId ?? null;
+    const { data } = await supabase
+      .from('posts')
+      .select('author_id, created_by_user_id')
+      .eq('id', targetId)
+      .maybeSingle();
+    return data?.author_id ?? data?.created_by_user_id ?? fallbackId ?? null;
   }
   if (targetType === 'comment') {
-    const { data } = await supabase.from('comments').select('author_id').eq('id', targetId).maybeSingle();
-    return data?.author_id ?? fallbackId ?? null;
+    const { data } = await supabase
+      .from('comments')
+      .select('author_id, created_by_user_id')
+      .eq('id', targetId)
+      .maybeSingle();
+    return data?.author_id ?? data?.created_by_user_id ?? fallbackId ?? null;
+  }
+  if (targetType === 'message') {
+    const { data } = await supabase
+      .from('messages')
+      .select('sender_id')
+      .eq('id', targetId)
+      .maybeSingle();
+    return data?.sender_id ?? fallbackId ?? null;
   }
   if (targetType === 'video') {
     const { data } = await supabase.from('videos').select('creator_id').eq('id', targetId).maybeSingle();
@@ -150,6 +166,24 @@ export async function applyTargetModerationDecision(
         return { ok: false, status: 500, error: error.message || 'Failed to restore comment.', recipientId };
       }
     }
+  } else if (targetType === 'message') {
+    if (action === 'remove' || action === 'restrict') {
+      const { error } = await supabase
+        .from('messages')
+        .update({ deleted_at: nowIso })
+        .eq('id', targetId);
+      if (error) {
+        return { ok: false, status: 500, error: error.message || 'Failed to remove message.', recipientId };
+      }
+    } else if (action === 'allow') {
+      const { error } = await supabase
+        .from('messages')
+        .update({ deleted_at: null })
+        .eq('id', targetId);
+      if (error) {
+        return { ok: false, status: 500, error: error.message || 'Failed to restore message.', recipientId };
+      }
+    }
   } else if (targetType === 'video') {
     const { data: videoRow, error: videoFetchErr } = await supabase
       .from('videos')
@@ -207,7 +241,9 @@ export async function applyTargetModerationDecision(
 
     const { data: asset, error: assetFetchErr } = await supabase
       .from('media_assets')
-      .select('id, owner_id, storage_path, target_bucket, mime_type, stage, legal_hold_until, metadata')
+      .select(
+        'id, owner_id, storage_path, promoted_storage_path, target_bucket, public_url, mime_type, stage, legal_hold_until, metadata'
+      )
       .eq('id', targetId)
       .maybeSingle();
 
@@ -288,6 +324,23 @@ export async function applyTargetModerationDecision(
         await quarantineBucket.remove([asset.storage_path]).catch(() => {});
       }
     } else if (asset && (action === 'remove' || action === 'restrict')) {
+      const promotedPath =
+        asset.promoted_storage_path ||
+        ((asset.stage === 'ready' || Boolean(asset.public_url)) && asset.storage_path
+          ? asset.storage_path
+          : null);
+      if (promotedPath && asset.target_bucket && supabase.storage) {
+        const { error: pubRmErr } = await supabase.storage
+          .from(asset.target_bucket)
+          .remove([promotedPath]);
+        if (pubRmErr) {
+          console.error(
+            '[trust-safety/case-effects] Failed to remove promoted media from public bucket:',
+            pubRmErr.message || pubRmErr
+          );
+        }
+      }
+
       const { error: assetHoldErr } = await supabase
         .from('media_assets')
         .update({
@@ -477,6 +530,8 @@ export function auditEntityTypeForTarget(targetType: CaseTargetType): string {
       return 'posts';
     case 'comment':
       return 'comments';
+    case 'message':
+      return 'message';
     case 'video':
       return 'videos';
     case 'media_asset':

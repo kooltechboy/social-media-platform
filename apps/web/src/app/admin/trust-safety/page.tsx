@@ -21,7 +21,7 @@ export default async function WebAdminTrustSafetyPage({
 }: {
   searchParams: Promise<{ priority?: string; page?: string }>;
 }) {
-  const auth = await getAuthorizedUser(['admin', 'management', 'superadmin']);
+  const auth = await getAuthorizedUser(['admin', 'management', 'superadmin', 'super_admin']);
   if (!auth.isLoggedIn) {
     redirect('/login?next=/admin/trust-safety');
   }
@@ -35,6 +35,7 @@ export default async function WebAdminTrustSafetyPage({
       />
     );
   }
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(auth.role);
 
   const supabase = await createServiceSupabaseClient();
   if (!supabase) {
@@ -57,15 +58,38 @@ export default async function WebAdminTrustSafetyPage({
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
 
+  if (!isSuperAdmin) {
+    query = query.eq('is_csam_redacted', false);
+  }
+
   if (priority !== 'all') {
     query = query.eq('priority', priority);
   }
 
+  let queuedQuery = supabase
+    .from('moderation_cases')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'queued');
+  let decidedQuery = supabase
+    .from('moderation_cases')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'decided');
+  let escalatedQuery = supabase
+    .from('moderation_cases')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'escalated');
+
+  if (!isSuperAdmin) {
+    queuedQuery = queuedQuery.eq('is_csam_redacted', false);
+    decidedQuery = decidedQuery.eq('is_csam_redacted', false);
+    escalatedQuery = escalatedQuery.eq('is_csam_redacted', false);
+  }
+
   const [casesResult, queuedResult, decidedResult, escalatedResult] = await Promise.all([
     query,
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'queued'),
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'decided'),
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'escalated'),
+    queuedQuery,
+    decidedQuery,
+    escalatedQuery,
   ]);
 
   const cases = (casesResult.data ?? []) as ModerationCase[];

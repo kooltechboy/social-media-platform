@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 export const UGC_TERMS_VERSION = '2026-11-28';
 
 /**
@@ -464,6 +466,133 @@ export async function acceptMobileUgcTerms(
       success: false,
       acceptedAt: null,
       version: cleanVersion,
+      error: message,
+    };
+  }
+}
+
+export interface MobileTextScreenResult {
+  ok: boolean;
+  decision: 'allow' | 'review' | 'restrict';
+  csamDetected: boolean;
+  termsRequired?: boolean;
+  message?: string;
+  error: string | null;
+}
+
+function resolveSafetyApiBaseUrl(explicitBaseUrl?: string): string {
+  const raw =
+    explicitBaseUrl ||
+    process.env.EXPO_PUBLIC_API_URL ||
+    process.env.EXPO_PUBLIC_WEB_URL ||
+    process.env.EXPO_PUBLIC_APP_URL ||
+    'https://tukubi.com';
+  return raw.trim().replace(/\/+$/, '');
+}
+
+/**
+ * Screens user-generated text via `POST /api/v1/moderation/screen-text` before
+ * persisting posts, comments, or direct messages from mobile clients.
+ * Fails closed on `restrict`, CSAM detection, missing terms acceptance, or network/server errors.
+ */
+export async function screenMobilePublishText(params: {
+  surface: 'post' | 'comment' | 'video' | 'message';
+  text: string;
+  urls?: string[];
+  apiBaseUrl?: string;
+}): Promise<MobileTextScreenResult> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken) {
+      return {
+        ok: false,
+        decision: 'restrict',
+        csamDetected: false,
+        error: 'Please sign in to verify your content.',
+      };
+    }
+
+    const apiBaseUrl = resolveSafetyApiBaseUrl(params.apiBaseUrl);
+    const res = await fetch(`${apiBaseUrl}/api/v1/moderation/screen-text`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        surface: params.surface,
+        text: params.text,
+        urls: params.urls,
+      }),
+    });
+
+    let payload: any = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+
+    if (res.status === 403 && payload?.status === 'terms_required') {
+      return {
+        ok: false,
+        decision: 'restrict',
+        csamDetected: false,
+        termsRequired: true,
+        error: payload?.error || 'Please accept the TUKUBI Community Safety Guidelines first.',
+      };
+    }
+
+    if (res.status === 422 || payload?.decision === 'restrict' || payload?.csamDetected) {
+      return {
+        ok: false,
+        decision: 'restrict',
+        csamDetected: Boolean(payload?.csamDetected),
+        error: payload?.error || 'Content violates Tukubi Safety Policies.',
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        decision: 'restrict',
+        csamDetected: false,
+        error: payload?.error || 'Safety screening service is temporarily unavailable.',
+      };
+    }
+
+    if (payload?.decision === 'review') {
+      return {
+        ok: true,
+        decision: 'review',
+        csamDetected: false,
+        message: payload?.message || 'Your content has been held for safety review.',
+        error: null,
+      };
+    }
+
+    if (payload?.decision === 'allow') {
+      return {
+        ok: true,
+        decision: 'allow',
+        csamDetected: false,
+        error: null,
+      };
+    }
+
+    return {
+      ok: false,
+      decision: 'restrict',
+      csamDetected: false,
+      error: 'Unexpected safety verification response.',
+    };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unable to verify content safety.';
+    return {
+      ok: false,
+      decision: 'restrict',
+      csamDetected: false,
       error: message,
     };
   }

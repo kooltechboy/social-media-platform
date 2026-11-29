@@ -28,9 +28,14 @@ import {
 } from '../lib/format';
 import { supabase, getCurrentUserId, type MobilePost } from '../lib/supabase';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
+  UGC_TERMS_VERSION,
+  acceptMobileUgcTerms,
   buildExcludedAuthorIdSet,
+  ensureUgcTermsAccepted,
   fetchBlockedAndMutedIds,
+  screenMobilePublishText,
   type MobileReportTargetType,
 } from '../lib/safety';
 
@@ -79,6 +84,8 @@ export function FeedsScreen({ navigation }: any) {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
   const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
+  const [ugcModalVisible, setUgcModalVisible] = useState(false);
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -371,6 +378,62 @@ export function FeedsScreen({ navigation }: any) {
     }
   };
 
+  const submitScreenedComment = async (actorId: string, content: string) => {
+    const screenRes = await screenMobilePublishText({ surface: 'comment', text: content });
+    if (!screenRes.ok) {
+      if (screenRes.termsRequired) {
+        setPendingUserId(actorId);
+        setUgcModalVisible(true);
+        return;
+      }
+      Alert.alert('Comment Blocked', screenRes.error || 'Comment violates Tukubi Safety Policies.');
+      return;
+    }
+
+    const isHiddenHold = screenRes.decision === 'review';
+    const { data, error } = await supabase
+      .from('comments')
+      .insert({
+        post_id: activeCommentPost!.id,
+        author_id: actorId,
+        content,
+        is_hidden: isHiddenHold,
+      })
+      .select(`
+        id,
+        content,
+        created_at,
+        profiles:author_id (
+          display_name,
+          username,
+          avatar_url
+        )
+      `)
+      .single();
+
+    if (error) throw error;
+
+    setCommentInput('');
+    if (isHiddenHold) {
+      Alert.alert(
+        'Held for Safety Review',
+        screenRes.message || 'Your comment has been held for safety review.'
+      );
+      return;
+    }
+
+    if (data) {
+      setComments((prev) => [...prev, data as unknown as PostComment]);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === activeCommentPost!.id
+            ? { ...p, comments: (p.comments || 0) + 1 }
+            : p
+        )
+      );
+    }
+  };
+
   const handleAddComment = async () => {
     if (!commentInput.trim() || !activeCommentPost || submittingComment) return;
     const content = commentInput.trim();
@@ -382,43 +445,49 @@ export function FeedsScreen({ navigation }: any) {
 
     setSubmittingComment(true);
     try {
-      const { data, error } = await supabase
-        .from('comments')
-        .insert({
-          post_id: activeCommentPost.id,
-          author_id: userId,
-          content,
-        })
-        .select(`
-          id,
-          content,
-          created_at,
-          profiles:author_id (
-            display_name,
-            username,
-            avatar_url
-          )
-        `)
-        .single();
-
-      if (error) throw error;
-
-      if (data) {
-        setComments((prev) => [...prev, data as unknown as PostComment]);
-        setCommentInput('');
-        setPosts((prev) =>
-          prev.map((p) =>
-            p.id === activeCommentPost.id
-              ? { ...p, comments: (p.comments || 0) + 1 }
-              : p
-          )
-        );
+      const termsStatus = await ensureUgcTermsAccepted(supabase, userId);
+      if (termsStatus.error) {
+        Alert.alert('Safety Verification Failed', termsStatus.error);
+        return;
       }
+      if (!termsStatus.accepted) {
+        setPendingUserId(userId);
+        setUgcModalVisible(true);
+        return;
+      }
+
+      await submitScreenedComment(userId, content);
     } catch (err: any) {
       Alert.alert('Comment Failed', err.message || 'Could not post comment.');
     } finally {
       setSubmittingComment(false);
     }
+  };
+
+  const handleAcceptUgcTerms = async () => {
+    const actorId = pendingUserId || (await getCurrentUserId());
+    if (!actorId) {
+      return { success: false, error: 'Please sign in to accept the Community Guidelines.' };
+    }
+    const res = await acceptMobileUgcTerms(supabase, actorId, UGC_TERMS_VERSION);
+    if (!res.success) {
+      return { success: false, error: res.error || 'Could not save acceptance.' };
+    }
+    setUgcModalVisible(false);
+    setPendingUserId(null);
+
+    const content = commentInput.trim();
+    if (content && activeCommentPost) {
+      setSubmittingComment(true);
+      try {
+        await submitScreenedComment(actorId, content);
+      } catch (err: any) {
+        Alert.alert('Comment Failed', err.message || 'Could not post comment.');
+      } finally {
+        setSubmittingComment(false);
+      }
+    }
+    return { success: true };
   };
 
   const handleSharePost = async (post: MobilePost) => {
@@ -837,6 +906,15 @@ export function FeedsScreen({ navigation }: any) {
           });
           setPosts((prev) => prev.filter((p) => p.authorId !== blockedUserId));
           setComments((prev) => prev.filter((c) => c.author_id !== blockedUserId));
+        }}
+      />
+
+      <UgcTermsModal
+        visible={ugcModalVisible}
+        onAccept={handleAcceptUgcTerms}
+        onCancel={() => {
+          setUgcModalVisible(false);
+          setPendingUserId(null);
         }}
       />
     </SafeAreaView>

@@ -274,6 +274,7 @@ const mockServiceClient = {
         return { data: { user: { id: userId } }, error: null };
       }),
     },
+    updateUser: vi.fn(async () => ({ data: { user: mockState.cookieUser }, error: null })),
   },
   from: (table: string) => new MockQueryBuilder(table),
   storage: {
@@ -314,6 +315,10 @@ const mockServiceClient = {
     }),
   },
 };
+
+vi.mock('next/cache', () => ({
+  revalidatePath: vi.fn(),
+}));
 
 vi.mock('next/server', () => {
   const attachCookies = (res: any) => {
@@ -1152,5 +1157,107 @@ describe('POST /api/v1/media/scan & Quarantine Upload Pipeline', () => {
     const tsCfg = readFileSync(resolve(process.cwd(), 'apps/web/tsconfig.json'), 'utf8');
     expect(nextCfg).toContain('"@caribbean/trust-safety"');
     expect(tsCfg).toContain('"@caribbean/trust-safety"');
+  });
+
+  it('rejects re-scanning an asset with an active legal_hold_until (423) and ensures profile on Bearer auth', async () => {
+    mockState.cookieUser = null;
+    const { POST } = await import('@/app/api/v1/media/scan/route');
+
+    // 1. Clean Bearer upload bootstraps missing profile via ensureUserProfile
+    const cleanPath = `${USER_ID}/posts/bearer_profile_sync.jpg`;
+    getBucketMap('media-quarantine').set(cleanPath, JPEG_BYTES);
+    const cleanRes = await POST(
+      buildScanRequest(
+        {
+          quarantinePath: cleanPath,
+          targetBucket: 'post-media',
+          surface: 'post',
+          mediaKind: 'image',
+          mimeType: 'image/jpeg',
+        },
+        { Authorization: `Bearer ${BEARER_TOKEN}` }
+      ) as never
+    );
+    expect(cleanRes.status).toBe(200);
+    expect(getTable('profiles').some((p) => p.id === USER_ID)).toBe(true);
+
+    // 2. Asset under active legal_hold_until returns 423 and never promotes
+    const heldPath = `${USER_ID}/posts/legal_hold_locked.jpg`;
+    getBucketMap('media-quarantine').set(heldPath, JPEG_BYTES);
+    getTable('media_assets').push({
+      id: 'held-asset-423',
+      owner_id: USER_ID,
+      storage_path: heldPath,
+      stage: 'ready',
+      legal_hold_until: new Date(Date.now() + 30 * 86400_000).toISOString(),
+    });
+    const heldRes = await POST(
+      buildScanRequest(
+        {
+          quarantinePath: heldPath,
+          targetBucket: 'post-media',
+          surface: 'post',
+          mediaKind: 'image',
+          mimeType: 'image/jpeg',
+        },
+        { Authorization: `Bearer ${BEARER_TOKEN}` }
+      ) as never
+    );
+    expect(heldRes.status).toBe(423);
+    expect(getBucketMap('post-media').has(heldPath)).toBe(false);
+  });
+
+  it('routes uploadAvatarAction and uploadCoverAction through media-quarantine and fails closed when quarantined or rejected', async () => {
+    const { uploadAvatarAction, uploadCoverAction } = await import('@/lib/profile/profile-actions');
+    getTable('profiles').push({
+      id: USER_ID,
+      username: 'carib_creator',
+      display_name: 'Carib Creator',
+      avatar_url: null,
+      cover_url: null,
+      banner_url: null,
+    });
+
+    // 1. Disguised HTML in avatar -> rejected, never uploaded to public avatars, profile unchanged
+    const badAvatarFile = new File([HTML_DISGUISED_BYTES], 'evil.jpg', { type: 'image/jpeg' });
+    const badFd = new FormData();
+    badFd.set('file', badAvatarFile);
+    const badAvatarRes = await uploadAvatarAction(badFd);
+    expect(badAvatarRes.success).toBe(false);
+    expect(getBucketMap('avatars').size).toBe(0);
+    expect(getTable('profiles')[0].avatar_url).toBeNull();
+
+    // 2. STRICT_MEDIA_MODERATION=true -> held in review, fails closed without saving avatar_url
+    process.env.STRICT_MEDIA_MODERATION = 'true';
+    const heldAvatarFile = new File([JPEG_BYTES], 'hold.jpg', { type: 'image/jpeg' });
+    const heldFd = new FormData();
+    heldFd.set('file', heldAvatarFile);
+    const heldAvatarRes = await uploadAvatarAction(heldFd);
+    expect(heldAvatarRes.success).toBe(false);
+    expect(getBucketMap('avatars').size).toBe(0);
+    expect(getTable('profiles')[0].avatar_url).toBeNull();
+    expect(getTable('moderation_cases').length).toBeGreaterThanOrEqual(1);
+
+    // 3. Clean avatar + cover when allowed -> uploaded to media-quarantine first, then promoted to avatars
+    process.env.STRICT_MEDIA_MODERATION = 'false';
+    const goodAvatarFile = new File([JPEG_BYTES], 'avatar.jpg', { type: 'image/jpeg' });
+    const goodAvatarFd = new FormData();
+    goodAvatarFd.set('file', goodAvatarFile);
+    const goodAvatarRes = await uploadAvatarAction(goodAvatarFd);
+    expect(goodAvatarRes.success).toBe(true);
+    expect(goodAvatarRes.data?.url).toContain('/avatars/');
+    expect(getTable('profiles')[0].avatar_url).toBe(goodAvatarRes.data?.url);
+    expect(
+      mockState.storageOps.some((op) => op.op === 'upload' && op.bucket === 'media-quarantine')
+    ).toBe(true);
+
+    const goodCoverFile = new File([JPEG_BYTES], 'banner.jpg', { type: 'image/jpeg' });
+    const goodCoverFd = new FormData();
+    goodCoverFd.set('file', goodCoverFile);
+    const goodCoverRes = await uploadCoverAction(goodCoverFd);
+    expect(goodCoverRes.success).toBe(true);
+    expect(goodCoverRes.data?.url).toContain('/avatars/');
+    expect(getTable('profiles')[0].cover_url).toBe(goodCoverRes.data?.url);
+    expect(getTable('profiles')[0].banner_url).toBe(goodCoverRes.data?.url);
   });
 });

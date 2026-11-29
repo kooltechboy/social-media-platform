@@ -44,7 +44,6 @@ import {
   deletePostAction,
   deleteCommentAction,
   incrementPostShareAction,
-  reportPostAction,
   savePostAction,
   unsavePostAction,
   getSavedPostIdsAction,
@@ -74,6 +73,7 @@ import type { PollData } from '../lib/polls/types';
 import FeedPost from './feed/feed-post';
 import MobileCommentsSheet from './feed/mobile-comments-sheet';
 import SponsoredFeedCard from './feed/sponsored-feed-card';
+import ReportContentModal from './moderation/report-content-modal';
 
 export interface FeedPostData {
   id: string;
@@ -151,8 +151,6 @@ export default function FeedStream({
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [activeMenuPostId, setActiveMenuPostId] = useState<string | null>(null);
   const [reportModalPostId, setReportModalPostId] = useState<string | null>(null);
-  const [reportReason, setReportReason] = useState<string>('spam');
-  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const [savedPosts, setSavedPosts] = useState<Set<string>>(
     () => new Set(mode === 'saved' ? initialPosts.map((p) => p.id) : [])
   );
@@ -879,27 +877,6 @@ export default function FeedStream({
     await handleSavePost(postId);
   }
 
-  async function handleReportSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!reportModalPostId) return;
-
-    setIsSubmittingReport(true);
-    try {
-      const res = await reportPostAction(reportModalPostId, reportReason);
-      if (res.success) {
-        setShareToast('Report submitted for safety review.');
-        setReportModalPostId(null);
-      } else {
-        setShareToast(res.error || 'Failed to submit report.');
-      }
-    } catch {
-      setShareToast('Report submission failed.');
-    } finally {
-      setIsSubmittingReport(false);
-      setTimeout(() => setShareToast(null), 4000);
-    }
-  }
-
   // Posts are already filtered by the server based on mode
   const displayedPosts = posts;
 
@@ -1132,76 +1109,20 @@ export default function FeedStream({
         />
       )}
 
-      {/* Report Modal */}
-      {reportModalPostId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-          <div className="bg-brand-dusk border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 relative">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-black text-sm text-brand-sandstone flex items-center gap-2">
-                <Flag className="w-4 h-4 text-amber-400" /> Report Content
-              </h3>
-              <button
-                type="button"
-                onClick={() => setReportModalPostId(null)}
-                className="p-1.5 rounded-full text-brand-sandstone/60 hover:text-brand-sandstone hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleReportSubmit} className="space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Why are you reporting this post? Our CaribAI &amp; Trust &amp; Safety team will review the case promptly.
-              </p>
-
-              <div className="space-y-2">
-                {[
-                  { id: 'spam', label: 'Spam, scam, or misleading information' },
-                  { id: 'harassment', label: 'Harassment, hate speech, or abuse' },
-                  { id: 'inappropriate', label: 'Inappropriate or harmful media' },
-                  { id: 'copyright', label: 'Copyright or intellectual property violation' },
-                ].map((item) => (
-                  <label
-                    key={item.id}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition-colors ${
-                      reportReason === item.id
-                        ? 'bg-brand-caribbeanSea/10 border-brand-caribbeanSea text-brand-caribbeanSea font-bold'
-                        : 'bg-brand-twilight/50 border-slate-800 text-slate-300 hover:bg-brand-twilight'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="reportReason"
-                      value={item.id}
-                      checked={reportReason === item.id}
-                      onChange={(e) => setReportReason(e.target.value)}
-                      className="accent-brand-caribbeanSea"
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setReportModalPostId(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingReport}
-                  className="bg-gradient-to-r from-brand-caribbeanTeal to-brand-caribbeanSea text-slate-950 font-black px-5 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-md disabled:opacity-50"
-                >
-                  {isSubmittingReport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Submit Report'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Report Content Modal (all 10 Trust & Safety categories) */}
+      <ReportContentModal
+        isOpen={Boolean(reportModalPostId)}
+        targetType="post"
+        targetId={reportModalPostId ?? ''}
+        onClose={() => setReportModalPostId(null)}
+        onSubmitted={({ autoHidden }) => {
+          if (autoHidden && reportModalPostId) {
+            setPosts((prev) => prev.filter((p) => p.id !== reportModalPostId));
+          }
+          setShareToast('Report submitted for safety review.');
+          setTimeout(() => setShareToast(null), 4000);
+        }}
+      />
 
       {/* Share Modal */}
       {shareModalPost && (

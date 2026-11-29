@@ -1,7 +1,20 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
+import {
+  createServiceSupabaseClient,
+  createSupabaseServerClient,
+  getCurrentUser,
+} from '../supabase/server';
+import { scanAndPromoteQuarantinedMedia } from '../media/quarantine-scan-service';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // Graceful no-op outside active Next.js request store
+  }
+}
 
 export interface ActionResponse<T = unknown> {
   success: boolean;
@@ -403,23 +416,27 @@ export async function updateProfilePrivacyAction(
 }
 
 /**
- * 6. Upload Avatar to Supabase Storage
+ * 6. Upload Avatar via Private Media Quarantine & Safety Scan Pipeline
  */
 export async function uploadAvatarAction(formData: FormData): Promise<ActionResponse<{ url: string }>> {
   const user = await getCurrentUser();
   if (!user) return { success: false, error: 'Sign in required.' };
 
   const supabase = await createSupabaseServerClient();
-  if (!supabase) return { success: false, error: 'Database service unavailable.' };
+  const serviceClient = await createServiceSupabaseClient();
+  if (!supabase || !serviceClient) {
+    return { success: false, error: 'Database service unavailable.' };
+  }
 
   const file = formData.get('file') as File | null;
   if (!file || typeof file === 'string') {
     return { success: false, error: 'No image file provided.' };
   }
 
-  const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-  if (!allowedMimeTypes.includes(file.type.toLowerCase())) {
-    return { success: false, error: 'Only JPG, PNG, WebP, and GIF images are supported.' };
+  const normalizedMime = file.type.toLowerCase().split(';')[0].trim();
+  const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic'];
+  if (!allowedMimeTypes.includes(normalizedMime)) {
+    return { success: false, error: 'Only JPG, PNG, WebP, GIF, and HEIC images are supported.' };
   }
 
   const MAX_SIZE = 5 * 1024 * 1024; // 5MB
@@ -427,26 +444,52 @@ export async function uploadAvatarAction(formData: FormData): Promise<ActionResp
     return { success: false, error: 'Avatar image cannot exceed 5MB.' };
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const filePath = `${user.id}/avatar-${Date.now()}.${ext}`;
+  const ext = (file.name.split('.').pop()?.toLowerCase() || 'jpg').replace(/[^a-z0-9]/g, '') || 'jpg';
+  const uniqueSuffix = Math.random().toString(36).slice(2, 8);
+  const filePath = `${user.id}/avatar-${Date.now()}-${uniqueSuffix}.${ext}`;
 
   const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
+  const bytes = new Uint8Array(arrayBuffer);
 
-  const { error: uploadError } = await supabase.storage
-    .from('avatars')
-    .upload(filePath, buffer, {
-      contentType: file.type,
-      upsert: true,
+  const { error: uploadError } = await serviceClient.storage
+    .from('media-quarantine')
+    .upload(filePath, bytes, {
+      contentType: normalizedMime,
+      upsert: false,
     });
 
   if (uploadError) {
     return { success: false, error: `Upload failed: ${uploadError.message}` };
   }
 
-  const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filePath);
+  const scanResult = await scanAndPromoteQuarantinedMedia({
+    serviceClient,
+    userId: user.id,
+    quarantinePath: filePath,
+    targetBucket: 'avatars',
+    surface: 'avatar',
+    mediaKind: 'image',
+    mimeType: normalizedMime,
+    originalFileName: file.name,
+  });
 
-  // Update profile record with new avatar URL
+  if (scanResult.status === 'quarantined_review') {
+    return {
+      success: false,
+      error: scanResult.message || 'Your profile photo is held for safety review and was not published.',
+    };
+  }
+
+  if (scanResult.status !== 'ready') {
+    return {
+      success: false,
+      error: scanResult.error || 'Avatar upload violates Tukubi Safety Policies.',
+    };
+  }
+
+  const publicUrl = scanResult.url;
+
+  // Update profile record with new scanned & promoted avatar URL
   const { error: updateError } = await supabase
     .from('profiles')
     .update({
@@ -464,31 +507,35 @@ export async function uploadAvatarAction(formData: FormData): Promise<ActionResp
     data: { avatar_url: publicUrl },
   });
 
-  revalidatePath('/profile');
-  revalidatePath(`/profile/${user.username}`);
-  revalidatePath('/settings');
+  safeRevalidatePath('/profile');
+  safeRevalidatePath(`/profile/${user.username}`);
+  safeRevalidatePath('/settings');
 
   return { success: true, message: 'Profile photo updated!', data: { url: publicUrl } };
 }
 
 /**
- * 7. Upload Cover Banner to Supabase Storage
+ * 7. Upload Cover Banner via Private Media Quarantine & Safety Scan Pipeline
  */
 export async function uploadCoverAction(formData: FormData): Promise<ActionResponse<{ url: string }>> {
   const user = await getCurrentUser();
   if (!user) return { success: false, error: 'Sign in required.' };
 
   const supabase = await createSupabaseServerClient();
-  if (!supabase) return { success: false, error: 'Database service unavailable.' };
+  const serviceClient = await createServiceSupabaseClient();
+  if (!supabase || !serviceClient) {
+    return { success: false, error: 'Database service unavailable.' };
+  }
 
   const file = formData.get('file') as File | null;
   if (!file || typeof file === 'string') {
     return { success: false, error: 'No banner image file provided.' };
   }
 
-  const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  if (!allowedMimeTypes.includes(file.type.toLowerCase())) {
-    return { success: false, error: 'Only JPG, PNG, and WebP images are supported for banners.' };
+  const normalizedMime = file.type.toLowerCase().split(';')[0].trim();
+  const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
+  if (!allowedMimeTypes.includes(normalizedMime)) {
+    return { success: false, error: 'Only JPG, PNG, WebP, and HEIC images are supported for banners.' };
   }
 
   const MAX_SIZE = 10 * 1024 * 1024; // 10MB
@@ -496,24 +543,50 @@ export async function uploadCoverAction(formData: FormData): Promise<ActionRespo
     return { success: false, error: 'Banner image cannot exceed 10MB.' };
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const filePath = `${user.id}/cover-${Date.now()}.${ext}`;
+  const ext = (file.name.split('.').pop()?.toLowerCase() || 'jpg').replace(/[^a-z0-9]/g, '') || 'jpg';
+  const uniqueSuffix = Math.random().toString(36).slice(2, 8);
+  const filePath = `${user.id}/cover-${Date.now()}-${uniqueSuffix}.${ext}`;
 
   const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
+  const bytes = new Uint8Array(arrayBuffer);
 
-  const { error: uploadError } = await supabase.storage
-    .from('avatars')
-    .upload(filePath, buffer, {
-      contentType: file.type,
-      upsert: true,
+  const { error: uploadError } = await serviceClient.storage
+    .from('media-quarantine')
+    .upload(filePath, bytes, {
+      contentType: normalizedMime,
+      upsert: false,
     });
 
   if (uploadError) {
     return { success: false, error: `Banner upload failed: ${uploadError.message}` };
   }
 
-  const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filePath);
+  const scanResult = await scanAndPromoteQuarantinedMedia({
+    serviceClient,
+    userId: user.id,
+    quarantinePath: filePath,
+    targetBucket: 'avatars',
+    surface: 'banner',
+    mediaKind: 'image',
+    mimeType: normalizedMime,
+    originalFileName: file.name,
+  });
+
+  if (scanResult.status === 'quarantined_review') {
+    return {
+      success: false,
+      error: scanResult.message || 'Your cover photo is held for safety review and was not published.',
+    };
+  }
+
+  if (scanResult.status !== 'ready') {
+    return {
+      success: false,
+      error: scanResult.error || 'Banner upload violates Tukubi Safety Policies.',
+    };
+  }
+
+  const publicUrl = scanResult.url;
 
   const { error: updateError } = await supabase
     .from('profiles')
@@ -528,9 +601,9 @@ export async function uploadCoverAction(formData: FormData): Promise<ActionRespo
     return { success: false, error: `Failed to save banner: ${updateError.message}` };
   }
 
-  revalidatePath('/profile');
-  revalidatePath(`/profile/${user.username}`);
-  revalidatePath('/settings');
+  safeRevalidatePath('/profile');
+  safeRevalidatePath(`/profile/${user.username}`);
+  safeRevalidatePath('/settings');
 
   return { success: true, message: 'Cover photo updated!', data: { url: publicUrl } };
 }

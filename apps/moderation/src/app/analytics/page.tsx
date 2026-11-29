@@ -9,9 +9,12 @@ export const dynamic = 'force-dynamic';
 export default async function ModerationAnalyticsPage() {
   const moderator = await getModeratorSession();
   if (!moderator) redirect('/login');
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(moderator.role);
 
   const supabase = await createModerationSupabaseClient();
   if (!supabase) redirect('/login');
+
+  const applyCsamScope = (q: any) => (isSuperAdmin ? q : q.eq('is_csam_redacted', false));
 
   const [
     totalResult,
@@ -20,22 +23,39 @@ export default async function ModerationAnalyticsPage() {
     queuedResult,
     byPriorityResult,
     byTypeResult,
+    csamCasesResult,
     byActionResult,
     recentActionsResult,
   ] = await Promise.all([
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }),
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'decided'),
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'escalated'),
-    supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'queued'),
-    supabase.from('moderation_cases').select('priority').order('priority'),
-    supabase.from('moderation_cases').select('target_type').order('target_type'),
-    supabase.from('moderation_actions').select('action').order('action'),
+    applyCsamScope(supabase.from('moderation_cases').select('id', { count: 'exact', head: true })),
+    applyCsamScope(
+      supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'decided')
+    ),
+    applyCsamScope(
+      supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'escalated')
+    ),
+    applyCsamScope(
+      supabase.from('moderation_cases').select('id', { count: 'exact', head: true }).eq('status', 'queued')
+    ),
+    applyCsamScope(supabase.from('moderation_cases').select('priority').order('priority')),
+    applyCsamScope(supabase.from('moderation_cases').select('target_type').order('target_type')),
+    isSuperAdmin
+      ? Promise.resolve({ data: [] as Array<{ id: string }> })
+      : supabase.from('moderation_cases').select('id').eq('is_csam_redacted', true),
+    supabase.from('moderation_actions').select('case_id, action').order('action'),
     supabase
       .from('moderation_actions')
-      .select('id, action, rationale, created_at')
+      .select('id, case_id, action, rationale, created_at')
       .order('created_at', { ascending: false })
-      .limit(20),
+      .limit(isSuperAdmin ? 20 : 60),
   ]);
+
+  const csamCaseIds = new Set(
+    ((csamCasesResult.data ?? []) as Array<{ id: string }>).map((c) => c.id)
+  );
+  const scopedActionRows = (
+    (byActionResult.data ?? []) as Array<{ case_id?: string; action: string }>
+  ).filter((row) => isSuperAdmin || !row.case_id || !csamCaseIds.has(row.case_id));
 
   // Aggregate counts
   const priorityCounts = (['critical', 'high', 'medium', 'low'] as const).map((p) => ({
@@ -50,19 +70,28 @@ export default async function ModerationAnalyticsPage() {
 
   const actionCounts = (['remove', 'restrict', 'allow', 'escalate'] as const).map((a) => ({
     action: a,
-    count: ((byActionResult.data ?? []) as Array<{ action: string }>).filter((c) => c.action === a).length,
+    count: scopedActionRows.filter((c) => c.action === a).length,
   }));
 
   const total = totalResult.count ?? 0;
   const decided = decidedResult.count ?? 0;
   const resolutionRate = total > 0 ? Math.round((decided / total) * 100) : 0;
 
-  const recentActions = (recentActionsResult.data ?? []) as Array<{
-    id: string;
-    action: string;
-    rationale: string | null;
-    created_at: string;
-  }>;
+  const recentActions = (
+    (recentActionsResult.data ?? []) as Array<{
+      id: string;
+      case_id?: string;
+      action: string;
+      rationale: string | null;
+      created_at: string;
+    }>
+  )
+    .filter((a) => isSuperAdmin || !a.case_id || !csamCaseIds.has(a.case_id))
+    .slice(0, 20)
+    .map((a) => ({
+      ...a,
+      rationale: !isSuperAdmin && a.case_id && csamCaseIds.has(a.case_id) ? null : a.rationale,
+    }));
 
   const PRIORITY_COLORS: Record<string, string> = {
     critical: 'bg-rose-500',

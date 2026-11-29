@@ -279,7 +279,10 @@ export async function resolveAppealAction(
   });
 
   if (!notifRes.ok) {
-    return { error: notifRes.error || 'Failed to notify appellant.', success: null };
+    console.warn('[moderation/actions] Failed to record appeal outcome notification after deciding case:', {
+      caseId,
+      error: notifRes.error,
+    });
   }
 
   const { error: auditErr } = await supabase.from('audit_logs').insert({

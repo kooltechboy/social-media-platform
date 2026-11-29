@@ -64,8 +64,16 @@ export async function scanTextAndUrls(
           signals[k] = Math.max(signals[k] ?? 0, val);
         }
       });
+      if (aiRes.csamDetected === true) {
+        signals.csam = Math.max(signals.csam ?? 0, 1);
+      }
       reasons.push(...aiRes.flaggedReasons);
-      return { signals, flaggedReasons: Array.from(new Set(reasons)), provider: aiRes.provider };
+      return {
+        signals,
+        flaggedReasons: Array.from(new Set(reasons)),
+        provider: aiRes.provider,
+        csamDetected: aiRes.csamDetected === true || (signals.csam ?? 0) >= 0.5,
+      };
     }
   }
 

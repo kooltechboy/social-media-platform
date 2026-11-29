@@ -18,9 +18,14 @@ import { Ionicons } from '../components/Icon';
 import { profileLabel, profileHandle, initialsOf } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
+  UGC_TERMS_VERSION,
+  acceptMobileUgcTerms,
   buildExcludedAuthorIdSet,
+  ensureUgcTermsAccepted,
   fetchBlockedAndMutedIds,
+  screenMobilePublishText,
   type MobileReportTargetType,
 } from '../lib/safety';
 
@@ -86,6 +91,8 @@ export function MessagesScreen({ route }: any) {
   const [blockedUserIds, setBlockedUserIds] = useState<Set<string>>(new Set());
   const [excludedSenderIds, setExcludedSenderIds] = useState<Set<string>>(new Set());
   const [safetyFilterError, setSafetyFilterError] = useState<string | null>(null);
+  const [ugcModalVisible, setUgcModalVisible] = useState(false);
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<{
     targetType: MobileReportTargetType;
     targetId: string;
@@ -509,6 +516,50 @@ export function MessagesScreen({ route }: any) {
     }
   };
 
+  const sendScreenedMessage = useCallback(
+    async (actorId: string, convId: string, text: string) => {
+      const screenRes = await screenMobilePublishText({ surface: 'message', text });
+      if (!screenRes.ok) {
+        if (screenRes.termsRequired) {
+          setPendingUserId(actorId);
+          setUgcModalVisible(true);
+          return;
+        }
+        Alert.alert(
+          'Message Blocked',
+          screenRes.error || 'Message violates Tukubi Safety Policies.'
+        );
+        return;
+      }
+
+      const clientMessageId = generateClientMessageId();
+      setDraft('');
+
+      const optimistic: MessageItem = {
+        id: clientMessageId,
+        sender_id: actorId,
+        body: text,
+        content: text,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimistic]);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+
+      const { error } = await supabase.from('messages').insert({
+        conversation_id: convId,
+        sender_id: actorId,
+        body: text,
+        client_message_id: clientMessageId,
+      });
+
+      if (error) {
+        setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
+        Alert.alert('Send Failed', error.message || 'Could not send message. Please try again.');
+      }
+    },
+    []
+  );
+
   // ── Send message ──────────────────────────────────────────────────────────
   const handleSend = useCallback(async () => {
     const text = draft.trim();
@@ -518,80 +569,99 @@ export function MessagesScreen({ route }: any) {
       return;
     }
 
-    const clientMessageId = generateClientMessageId();
-    setDraft('');
     setSending(true);
-
-    const optimistic: MessageItem = {
-      id: clientMessageId,
-      sender_id: currentUserId,
-      body: text,
-      content: text,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimistic]);
-    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
-
     try {
-      const { error } = await supabase
-        .from('messages')
-        .insert({
-          conversation_id: selectedId,
-          sender_id: currentUserId,
-          body: text,
-          client_message_id: clientMessageId,
-        });
-
-      if (error) {
-        setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
-        Alert.alert('Send Failed', error.message || 'Could not send message. Please try again.');
+      const termsStatus = await ensureUgcTermsAccepted(supabase, currentUserId);
+      if (termsStatus.error) {
+        Alert.alert('Safety Verification Failed', termsStatus.error);
+        return;
       }
+      if (!termsStatus.accepted) {
+        setPendingUserId(currentUserId);
+        setUgcModalVisible(true);
+        return;
+      }
+
+      await sendScreenedMessage(currentUserId, selectedId, text);
     } catch {
-      setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
       Alert.alert('Send Failed', 'Could not send message. Please try again.');
     } finally {
       setSending(false);
     }
-  }, [draft, selectedId, currentUserId, sending, selectedOtherUserId, blockedUserIds]);
+  }, [draft, selectedId, currentUserId, sending, selectedOtherUserId, blockedUserIds, sendScreenedMessage]);
+
+  const handleAcceptUgcTerms = useCallback(async () => {
+    const actorId = pendingUserId || currentUserId;
+    if (!actorId) {
+      return { success: false, error: 'Please sign in to accept the Community Guidelines.' };
+    }
+    const res = await acceptMobileUgcTerms(supabase, actorId, UGC_TERMS_VERSION);
+    if (!res.success) {
+      return { success: false, error: res.error || 'Could not save acceptance.' };
+    }
+    setUgcModalVisible(false);
+    setPendingUserId(null);
+
+    const text = draft.trim();
+    if (text && selectedId) {
+      setSending(true);
+      try {
+        await sendScreenedMessage(actorId, selectedId, text);
+      } finally {
+        setSending(false);
+      }
+    }
+    return { success: true };
+  }, [pendingUserId, currentUserId, draft, selectedId, sendScreenedMessage]);
 
   const safetyActionSheet = (
-    <SafetyActionSheet
-      visible={Boolean(safetyTarget)}
-      onClose={() => setSafetyTarget(null)}
-      targetType={safetyTarget?.targetType || 'message'}
-      targetId={safetyTarget?.targetId || ''}
-      targetAuthorId={safetyTarget?.targetAuthorId}
-      targetAuthorName={safetyTarget?.targetAuthorName}
-      currentUserId={currentUserId}
-      onReported={({ targetType, targetId }) => {
-        if (targetType === 'message') {
-          setMessages((prev) => prev.filter((m) => m.id !== targetId));
-        }
-      }}
-      onBlocked={(blockedId) => {
-        setBlockedUserIds((prev) => {
-          const next = new Set(prev);
-          next.add(blockedId);
-          return next;
-        });
-        setExcludedSenderIds((prev) => {
-          const next = new Set(prev);
-          next.add(blockedId);
-          return next;
-        });
-        setMessages((prev) => prev.filter((m) => m.sender_id !== blockedId));
-        setConversations((prev) =>
-          prev.filter((c) => !(c.kind === 'direct' && c.otherUserId === blockedId))
-        );
-        if (selectedOtherUserId === blockedId) {
-          setSelectedId(null);
-          setSelectedName('');
-          setSelectedKind(null);
-          setSelectedOtherUserId(null);
-          setSelectedCommunityId(null);
-        }
-      }}
-    />
+    <>
+      <SafetyActionSheet
+        visible={Boolean(safetyTarget)}
+        onClose={() => setSafetyTarget(null)}
+        targetType={safetyTarget?.targetType || 'message'}
+        targetId={safetyTarget?.targetId || ''}
+        targetAuthorId={safetyTarget?.targetAuthorId}
+        targetAuthorName={safetyTarget?.targetAuthorName}
+        currentUserId={currentUserId}
+        onReported={({ targetType, targetId }) => {
+          if (targetType === 'message') {
+            setMessages((prev) => prev.filter((m) => m.id !== targetId));
+          }
+        }}
+        onBlocked={(blockedId) => {
+          setBlockedUserIds((prev) => {
+            const next = new Set(prev);
+            next.add(blockedId);
+            return next;
+          });
+          setExcludedSenderIds((prev) => {
+            const next = new Set(prev);
+            next.add(blockedId);
+            return next;
+          });
+          setMessages((prev) => prev.filter((m) => m.sender_id !== blockedId));
+          setConversations((prev) =>
+            prev.filter((c) => !(c.kind === 'direct' && c.otherUserId === blockedId))
+          );
+          if (selectedOtherUserId === blockedId) {
+            setSelectedId(null);
+            setSelectedName('');
+            setSelectedKind(null);
+            setSelectedOtherUserId(null);
+            setSelectedCommunityId(null);
+          }
+        }}
+      />
+      <UgcTermsModal
+        visible={ugcModalVisible}
+        onAccept={handleAcceptUgcTerms}
+        onCancel={() => {
+          setUgcModalVisible(false);
+          setPendingUserId(null);
+        }}
+      />
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────────

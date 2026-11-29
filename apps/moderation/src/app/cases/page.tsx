@@ -46,6 +46,7 @@ export default async function AllCasesPage({
 }) {
   const moderator = await getModeratorSession();
   if (!moderator) redirect('/login');
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(moderator.role);
 
   const supabase = await createModerationSupabaseClient();
   if (!supabase) redirect('/login');
@@ -62,6 +63,10 @@ export default async function AllCasesPage({
     })
     .order('created_at', { ascending: false })
     .range(offset, offset + PAGE_SIZE - 1);
+
+  if (!isSuperAdmin) {
+    query = query.eq('is_csam_redacted', false);
+  }
 
   if (statusFilter !== 'all' && VALID_STATUSES.includes(statusFilter as typeof VALID_STATUSES[number])) {
     query = query.eq('status', statusFilter);

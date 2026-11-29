@@ -56,7 +56,7 @@ export async function lockdownCsamPublishAttempt(params: {
 
   try {
     if (params.artifactKind === 'audio') {
-      await serviceClient.from('blocked_media_hashes').upsert(
+      const { error: hashUpsertErr } = await serviceClient.from('blocked_media_hashes').upsert(
         {
           sha256_hex: params.outcome.sha256Hex,
           perceptual_hash: params.outcome.perceptualHash,
@@ -66,9 +66,15 @@ export async function lockdownCsamPublishAttempt(params: {
         },
         { onConflict: 'sha256_hex' }
       );
+      if (hashUpsertErr) {
+        logger.error('[publish-safety] Failed to upsert blocked_media_hashes', hashUpsertErr, {
+          userId: params.userId,
+          surface: params.surface,
+        });
+      }
     }
 
-    const { data: caseRow } = await serviceClient
+    const { data: caseRow, error: caseInsertErr } = await serviceClient
       .from('moderation_cases')
       .insert({
         target_type: 'profile',
@@ -83,7 +89,14 @@ export async function lockdownCsamPublishAttempt(params: {
       .select('id')
       .maybeSingle();
 
-    await serviceClient.from('csam_incident_reports').insert({
+    if (caseInsertErr) {
+      logger.error('[publish-safety] Failed to insert CSAM moderation_cases record', caseInsertErr, {
+        userId: params.userId,
+        surface: params.surface,
+      });
+    }
+
+    const { error: incidentErr } = await serviceClient.from('csam_incident_reports').insert({
       media_asset_id: null,
       moderation_case_id: caseRow?.id ?? null,
       subject_profile_id: params.userId,
@@ -109,6 +122,13 @@ export async function lockdownCsamPublishAttempt(params: {
       ncmec_status: 'pending_submission',
     });
 
+    if (incidentErr) {
+      logger.error('[publish-safety] Failed to insert csam_incident_reports record', incidentErr, {
+        userId: params.userId,
+        surface: params.surface,
+      });
+    }
+
     const suspensionNotes = `Automatic statutory CSAM suspension during ${params.surface} publish on ${nowIso}`;
     const { data: updatedAccounts, error: updErr } = await serviceClient
       .from('accounts')
@@ -119,8 +139,15 @@ export async function lockdownCsamPublishAttempt(params: {
       .or(`profile_id.eq.${params.userId},id.eq.${params.userId}`)
       .select('id');
 
+    if (updErr) {
+      logger.error('[publish-safety] Failed to update accounts suspension status', updErr, {
+        userId: params.userId,
+        surface: params.surface,
+      });
+    }
+
     if (updErr || !Array.isArray(updatedAccounts) || updatedAccounts.length === 0) {
-      await serviceClient.from('accounts').upsert(
+      const { error: accUpsertErr } = await serviceClient.from('accounts').upsert(
         {
           profile_id: params.userId,
           role: 'user',
@@ -129,9 +156,15 @@ export async function lockdownCsamPublishAttempt(params: {
         },
         { onConflict: 'profile_id' }
       );
+      if (accUpsertErr) {
+        logger.error('[publish-safety] Failed to upsert suspended accounts record', accUpsertErr, {
+          userId: params.userId,
+          surface: params.surface,
+        });
+      }
     }
 
-    await serviceClient.from('audit_logs').insert({
+    const { error: auditErr } = await serviceClient.from('audit_logs').insert({
       actor_id: params.userId,
       action: 'publish.csam_blocked',
       entity_type: params.surface,
@@ -144,6 +177,13 @@ export async function lockdownCsamPublishAttempt(params: {
         legal_hold_until: legalHoldUntil,
       },
     });
+
+    if (auditErr) {
+      logger.error('[publish-safety] Failed to insert CSAM lockdown audit log', auditErr, {
+        userId: params.userId,
+        surface: params.surface,
+      });
+    }
 
     try {
       const adminAuth = serviceClient.auth?.admin;
@@ -222,10 +262,19 @@ export async function screenPublishAudioBytes(params: {
   if (outcome.csamDetected) {
     if (serviceClient?.storage) {
       try {
-        await serviceClient.storage.from('media-quarantine').upload(params.storagePath, params.bytes, {
-          contentType: params.mimeType,
-          upsert: false,
-        });
+        const { error: quarantineUploadErr } = await serviceClient.storage
+          .from('media-quarantine')
+          .upload(params.storagePath, params.bytes, {
+            contentType: params.mimeType,
+            upsert: false,
+          });
+        if (quarantineUploadErr) {
+          logger.error('[publish-safety] Failed to preserve CSAM audio in media-quarantine', quarantineUploadErr, {
+            userId: params.userId,
+            surface: params.surface,
+            storagePath: params.storagePath,
+          });
+        }
       } catch (uploadErr) {
         logger.error('[publish-safety] Failed to preserve CSAM audio in media-quarantine', uploadErr, {
           userId: params.userId,
@@ -262,7 +311,7 @@ export async function queueAutomatedReviewCase(params: {
 
   try {
     const aiRecommendation = params.outcome.evaluation.maxScore >= 0.85 ? 'restrict' : 'escalate';
-    await fallbackClient.from('moderation_cases').insert({
+    const { error: reviewCaseErr } = await fallbackClient.from('moderation_cases').insert({
       target_type: params.targetType,
       target_id: params.targetId,
       signals: params.outcome.signals,
@@ -272,8 +321,15 @@ export async function queueAutomatedReviewCase(params: {
       source: 'automated_scan',
       is_csam_redacted: false,
     });
+    if (reviewCaseErr) {
+      logger.warn('[publish-safety] Failed to insert automated review case', {
+        targetType: params.targetType,
+        targetId: params.targetId,
+        error: reviewCaseErr.message || 'unknown',
+      });
+    }
 
-    await fallbackClient.from('audit_logs').insert({
+    const { error: reviewAuditErr } = await fallbackClient.from('audit_logs').insert({
       actor_id: params.actorId,
       action: 'publish.automated_review_hold',
       entity_type: params.targetType,
@@ -286,6 +342,13 @@ export async function queueAutomatedReviewCase(params: {
         detector_provider: params.outcome.detectorProvider,
       },
     });
+    if (reviewAuditErr) {
+      logger.warn('[publish-safety] Failed to insert automated review audit log', {
+        targetType: params.targetType,
+        targetId: params.targetId,
+        error: reviewAuditErr.message || 'unknown',
+      });
+    }
   } catch (err) {
     logger.warn('[publish-safety] Failed to queue automated review case', {
       targetType: params.targetType,

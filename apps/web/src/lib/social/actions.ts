@@ -1473,6 +1473,7 @@ export async function fetchPostCommentsAction(postId: string): Promise<{ comment
     .from('comments')
     .select('id, post_id, author_id, parent_id, content, created_at, profiles(display_name, username, avatar_url)')
     .eq('post_id', postId)
+    .eq('is_hidden', false)
     .order('created_at', { ascending: true })
     .limit(100);
 

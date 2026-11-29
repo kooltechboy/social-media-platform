@@ -66,11 +66,8 @@ export default async function ShortsPage({
         .select(selectColumns)
         .in('video_kind', enhanced ? ['short', 'reel'] : ['reel'])
         .eq('visibility', 'public')
+        .eq('moderation_status', 'approved')
         .limit(40);
-
-      if (enhanced) {
-        query = query.eq('moderation_status', 'approved');
-      }
 
       // Feed Tabs Filtering — each tab is backed by real data, never fabricated.
       if (currentTab === 'following') {

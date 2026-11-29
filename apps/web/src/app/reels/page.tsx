@@ -28,6 +28,7 @@ export default async function ReelsPage({
       .select('id, title, storage_path, duration_seconds, view_count, likes_count, comments_count, audio_track, sound_id, location_tag, country_id, captions, created_at, profiles(id, display_name, username, avatar_url)')
       .eq('video_kind', 'reel')
       .eq('visibility', 'public')
+      .eq('moderation_status', 'approved')
       .order('created_at', { ascending: false })
       .limit(30);
 

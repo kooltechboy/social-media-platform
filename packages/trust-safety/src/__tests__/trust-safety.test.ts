@@ -163,4 +163,65 @@ describe('@caribbean/trust-safety', () => {
     expect(outcome.csamDetected).toBe(true);
     expect(outcome.detectorProvider).toBe('deterministic_baseline');
   });
+
+  it('propagates adapter csamDetected=true into signals.csam=1 and decision=restrict even when imageSafety < 0.5', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02]);
+    const orchestrator = new SafetyPipelineOrchestrator({
+      visualAdapters: [
+        {
+          name: 'custom-visual',
+          isConfigured: true,
+          scanMedia: async () => ({
+            csamDetected: true,
+            signals: { imageSafety: 0.4 },
+          }),
+        },
+      ],
+    });
+
+    const outcome = await orchestrator.scanMedia({
+      bytes: jpeg,
+      mimeType: 'image/jpeg',
+      mediaKind: 'image',
+    });
+
+    expect(outcome.csamDetected).toBe(true);
+    expect(outcome.signals.csam).toBeGreaterThanOrEqual(1);
+    expect(outcome.evaluation.decision).toBe('restrict');
+    expect(outcome.evaluation.csamDetected).toBe(true);
+  });
+
+  it('validates 16-char hex format in hammingDistanceHex and returns 64 on malformed input', () => {
+    expect(hammingDistanceHex('not-hex-value-12', 'ffff0000ffff0000')).toBe(64);
+    expect(hammingDistanceHex('ffff', 'ffff')).toBe(64);
+    expect(hammingDistanceHex('', '')).toBe(64);
+  });
+
+  it('aborts hung external adapter fetch calls via AbortController timeoutMs and clears timers', async () => {
+    const { ThornSaferAdapter } = await import('../adapters/thorn-safer');
+    const { HiveModerationAdapter } = await import('../adapters/hive-moderation');
+    const { OpenRouterSafetyAdapter } = await import('../adapters/openrouter-safety');
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((_url: unknown, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as typeof fetch;
+
+    try {
+      const thorn = new ThornSaferAdapter({ apiKey: 'test-key', timeoutMs: 15 });
+      const hive = new HiveModerationAdapter({ apiKey: 'test-key', timeoutMs: 15 });
+      const openRouter = new OpenRouterSafetyAdapter({ apiKey: 'test-key', timeoutMs: 15 });
+
+      const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      await expect(thorn.scanMedia({ bytes: jpeg, mimeType: 'image/jpeg', mediaKind: 'image' })).resolves.toBeNull();
+      await expect(hive.scanMedia({ bytes: jpeg, mimeType: 'image/jpeg', mediaKind: 'image' })).resolves.toBeNull();
+      await expect(openRouter.scanText({ text: 'hello' })).resolves.toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

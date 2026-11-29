@@ -50,13 +50,20 @@ export default function ModerationActionButton({ caseId, action }: Props) {
   };
 
   return (
-    <button
-      onClick={handle}
-      disabled={pending}
-      className={`font-bold text-xs px-4 py-2 rounded-xl transition-colors disabled:opacity-50 ${ACTION_STYLES[action]}`}
-      aria-label={`${ACTION_LABELS[action]} case`}
-    >
-      {pending ? '…' : ACTION_LABELS[action]}
-    </button>
+    <div className="inline-flex flex-col items-start gap-1">
+      <button
+        onClick={handle}
+        disabled={pending}
+        className={`font-bold text-xs px-4 py-2 rounded-xl transition-colors disabled:opacity-50 ${ACTION_STYLES[action]}`}
+        aria-label={`${ACTION_LABELS[action]} case`}
+      >
+        {pending ? '…' : ACTION_LABELS[action]}
+      </button>
+      {state.error && (
+        <span role="alert" className="text-[11px] text-rose-400 font-medium">
+          {state.error}
+        </span>
+      )}
+    </div>
   );
 }

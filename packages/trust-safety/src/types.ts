@@ -122,4 +122,5 @@ export interface TextScanResult {
   signals: ContentSignals;
   flaggedReasons: string[];
   provider: string;
+  csamDetected?: boolean;
 }

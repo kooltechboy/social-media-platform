@@ -77,19 +77,22 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/payments/webhooks/') ||
     (pathname.startsWith('/api/v1/podcasts/') && pathname.endsWith('/rss'));
 
-  // Mobile clients authenticate to /api/v1/media/scan using an Authorization: Bearer JWT
-  // without browser cookies. Allow Bearer-carrying requests to pass through to the route
-  // handler (which verifies the JWT via serviceClient.auth.getUser), while still rejecting
-  // requests with neither cookies nor a Bearer header below.
+  // Mobile clients authenticate to safety endpoints (/api/v1/media/scan, /api/v1/moderation/appeals,
+  // /api/v1/moderation/screen-text) using an Authorization: Bearer JWT without browser cookies.
+  // Allow Bearer-carrying requests to pass through to the route handler (which verifies the JWT
+  // via serviceClient.auth.getUser), while rejecting requests with neither cookies nor Bearer below.
   const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
   const hasBearerAuthHeader = Boolean(authHeader && /^Bearer\s+\S+/i.test(authHeader.trim()));
-  const allowBearerMediaScanPassThrough =
-    pathname === '/api/v1/media/scan' && hasBearerAuthHeader;
+  const allowBearerSafetyApiPassThrough =
+    hasBearerAuthHeader &&
+    (pathname === '/api/v1/media/scan' ||
+      pathname === '/api/v1/moderation/appeals' ||
+      pathname === '/api/v1/moderation/screen-text');
 
   // Determine if this route actually needs an auth check. Public-exempt
   // routes never need getUser(), but the root `/` (for authenticated home feed vs login redirect)
   // and all application/auth routes do.
-  const needsAuthCheck = !isPublicExemptRoute && !allowBearerMediaScanPassThrough;
+  const needsAuthCheck = !isPublicExemptRoute && !allowBearerSafetyApiPassThrough;
 
   // ── Rate limit tier selection (no I/O) ──
   const clientIp =
@@ -212,8 +215,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
-  // 2. Publicly exempt routes (and Bearer-authenticated media scan requests verified by route) pass through
-  if (isPublicExemptRoute || allowBearerMediaScanPassThrough) {
+  // 2. Publicly exempt routes (and Bearer-authenticated safety API requests verified by route) pass through
+  if (isPublicExemptRoute || allowBearerSafetyApiPassThrough) {
     return response;
   }
 
