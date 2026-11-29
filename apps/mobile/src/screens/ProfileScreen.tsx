@@ -24,6 +24,8 @@ import {
   profileLabel,
 } from '../lib/format';
 import { useTerritories } from '../lib/territories';
+import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { fetchBlockedAndMutedIds, unblockMobileUser } from '../lib/safety';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -59,6 +61,9 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
   const [userPosts, setUserPosts] = useState<any[]>([]);
   const [userReels, setUserReels] = useState<any[]>([]);
   const [userProducts, setUserProducts] = useState<any[]>([]);
+  const [isBlockedProfile, setIsBlockedProfile] = useState(false);
+  const [iBlockedProfile, setIBlockedProfile] = useState(false);
+  const [safetySheetOpen, setSafetySheetOpen] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -96,6 +101,33 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
         setLoading(false);
         setRefreshing(false);
         return;
+      }
+
+      if (authUid && requestedUserId && requestedUserId !== authUid) {
+        const safetyFilters = await fetchBlockedAndMutedIds(supabase, authUid);
+        const blocked = safetyFilters.blockedIds.includes(requestedUserId);
+        if (!mountedRef.current) return;
+        setIsBlockedProfile(blocked);
+        if (blocked) {
+          const { data: myBlock } = await supabase
+            .from('blocks')
+            .select('blocker_id')
+            .eq('blocker_id', authUid)
+            .eq('blocked_id', requestedUserId)
+            .maybeSingle();
+          if (!mountedRef.current) return;
+          setIBlockedProfile(Boolean(myBlock));
+          setUserPosts([]);
+          setUserReels([]);
+          setUserProducts([]);
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+        setIBlockedProfile(false);
+      } else {
+        setIsBlockedProfile(false);
+        setIBlockedProfile(false);
       }
 
       // 1. Fetch Profile
@@ -144,7 +176,8 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
           supabase
             .from('posts')
             .select('id', { count: 'exact', head: true })
-            .eq('author_id', targetUserId),
+            .eq('author_id', targetUserId)
+            .eq('is_hidden', false),
           supabase
             .from('follows')
             .select('follower_id', { count: 'exact', head: true })
@@ -172,6 +205,7 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
           .from('posts')
           .select('id, content, media_urls, likes_count, comments_count, created_at')
           .eq('author_id', targetUserId)
+          .eq('is_hidden', false)
           .order('created_at', { ascending: false })
           .limit(20),
         supabase
@@ -180,6 +214,7 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
             'id, title, storage_path, thumbnail_path, likes_count, comments_count, view_count, created_at'
           )
           .eq('creator_id', targetUserId)
+          .eq('moderation_status', 'approved')
           .in('video_kind', ['reel', 'short'])
           .order('created_at', { ascending: false })
           .limit(20),
@@ -333,6 +368,48 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
     : null;
   const isVerifiedProfile = Boolean(profile?.is_verified || profile?.is_official);
 
+  if (isBlockedProfile && requestedUserId && !isOwnProfile) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.centerBox}>
+          <Ionicons name="ban-outline" size={38} color={TOKENS.danger} />
+          <Text style={styles.errorTitle}>Profile Unavailable</Text>
+          <Text style={styles.errorSubtitle}>
+            Content from this account is hidden because of an active block.
+          </Text>
+          {iBlockedProfile && currentUserId ? (
+            <TouchableOpacity
+              style={[styles.retryBtn, { marginBottom: 10 }]}
+              onPress={async () => {
+                const res = await unblockMobileUser(supabase, currentUserId, requestedUserId);
+                if (!res.success) {
+                  Alert.alert('Unblock Failed', res.error || 'Could not unblock user.');
+                  return;
+                }
+                setIsBlockedProfile(false);
+                setIBlockedProfile(false);
+                setLoading(true);
+                loadUserProfile();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Unblock user"
+            >
+              <Text style={styles.retryBtnText}>Unblock User</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            style={styles.editButton}
+            onPress={() => navigation?.setParams?.({ userId: undefined })}
+            accessibilityRole="button"
+            accessibilityLabel="Back to my profile"
+          >
+            <Text style={styles.editButtonText}>Back to My Profile</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView
@@ -396,16 +473,27 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
                   </TouchableOpacity>
                 </>
               ) : (
-                <TouchableOpacity
-                  style={styles.editButton}
-                  onPress={() => navigation?.setParams?.({ userId: undefined })}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Back to my profile"
-                >
-                  <Ionicons name="arrow-back-outline" size={15} color={TOKENS.textPrimary} />
-                  <Text style={styles.editButtonText}>My Profile</Text>
-                </TouchableOpacity>
+                <>
+                  <TouchableOpacity
+                    style={styles.editButton}
+                    onPress={() => navigation?.setParams?.({ userId: undefined })}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to my profile"
+                  >
+                    <Ionicons name="arrow-back-outline" size={15} color={TOKENS.textPrimary} />
+                    <Text style={styles.editButtonText}>My Profile</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.safetyTriggerBtn}
+                    onPress={() => setSafetySheetOpen(true)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Safety options for ${resolvedLabel}`}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={18} color={TOKENS.textPrimary} />
+                  </TouchableOpacity>
+                </>
               )}
             </View>
           </View>
@@ -896,6 +984,25 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
           </View>
         )}
       </ScrollView>
+
+      {requestedUserId && !isOwnProfile ? (
+        <SafetyActionSheet
+          visible={safetySheetOpen}
+          onClose={() => setSafetySheetOpen(false)}
+          targetType="profile"
+          targetId={requestedUserId}
+          targetAuthorId={requestedUserId}
+          targetAuthorName={resolvedLabel}
+          currentUserId={currentUserId}
+          onBlocked={() => {
+            setIsBlockedProfile(true);
+            setIBlockedProfile(true);
+            setUserPosts([]);
+            setUserReels([]);
+            setUserProducts([]);
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1491,5 +1598,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     marginTop: 2,
+  },
+  safetyTriggerBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
+    backgroundColor: TOKENS.raised,
+    borderWidth: 1,
+    borderColor: TOKENS.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

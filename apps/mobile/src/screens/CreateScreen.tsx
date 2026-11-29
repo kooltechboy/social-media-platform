@@ -17,6 +17,12 @@ import { supabase } from '../lib/supabase';
 import { useTerritories } from '../lib/territories';
 import * as ImagePicker from 'expo-image-picker';
 import { uploadMedia } from '../lib/mediaUpload';
+import { UgcTermsModal } from '../components/UgcTermsModal';
+import {
+  UGC_TERMS_VERSION,
+  acceptMobileUgcTerms,
+  ensureUgcTermsAccepted,
+} from '../lib/safety';
 
 export function CreateScreen({ navigation }: any = {}) {
   const { territories } = useTerritories();
@@ -27,6 +33,8 @@ export function CreateScreen({ navigation }: any = {}) {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const [mediaUrls, setMediaUrls] = useState<string[]>([]);
+  const [ugcModalVisible, setUgcModalVisible] = useState(false);
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollView>(null);
   const tagsInputRef = useRef<TextInput>(null);
@@ -118,6 +126,28 @@ export function CreateScreen({ navigation }: any = {}) {
     setMediaUrls((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const publishPost = async (userId: string) => {
+    const { error } = await supabase.from('posts').insert({
+      author_id: userId,
+      content: draft.trim(),
+      visibility: 'public',
+      cultural_tags: tags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+      media_urls: mediaUrls,
+      location_name: country || null,
+    });
+
+    if (!error) {
+      Alert.alert('Success', 'Post published to TUKUBI network.');
+      handleClose();
+      return;
+    }
+
+    Alert.alert('Publish Error', error.message);
+  };
+
   const handlePublish = async () => {
     if (!draft.trim()) return;
     setSubmitting(true);
@@ -127,38 +157,59 @@ export function CreateScreen({ navigation }: any = {}) {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (user) {
-        const { error } = await supabase.from('posts').insert({
-          author_id: user.id,
-          content: draft.trim(),
-          visibility: 'public',
-          cultural_tags: tags
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean),
-          media_urls: mediaUrls,
-          location_name: country || null,
-        });
-
-        if (!error) {
-          Alert.alert('Success', 'Post published to TUKUBI network.');
-          handleClose();
-          return;
-        } else {
-          Alert.alert('Publish Error', error.message);
-        }
-      } else {
+      if (!user) {
         Alert.alert(
           'Sign In Required',
           'Please sign in to publish to TUKUBI.'
         );
+        return;
       }
+
+      const termsStatus = await ensureUgcTermsAccepted(supabase, user.id);
+      if (termsStatus.error) {
+        Alert.alert('Safety Verification Failed', termsStatus.error);
+        return;
+      }
+
+      if (!termsStatus.accepted) {
+        setPendingUserId(user.id);
+        setUgcModalVisible(true);
+        return;
+      }
+
+      await publishPost(user.id);
     } catch (err: any) {
       console.warn('Error publishing post:', err);
       Alert.alert('Error', err.message || 'Could not publish post');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleAcceptUgcTerms = async () => {
+    const userId = pendingUserId || (await supabase.auth.getUser()).data.user?.id;
+    if (!userId) {
+      return { success: false, error: 'Please sign in to accept the Community Guidelines.' };
+    }
+
+    const res = await acceptMobileUgcTerms(supabase, userId, UGC_TERMS_VERSION);
+    if (!res.success) {
+      return { success: false, error: res.error || 'Could not save acceptance.' };
+    }
+
+    setUgcModalVisible(false);
+    setPendingUserId(null);
+
+    if (draft.trim()) {
+      setSubmitting(true);
+      try {
+        await publishPost(userId);
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    return { success: true };
   };
 
   return (
@@ -386,6 +437,15 @@ export function CreateScreen({ navigation }: any = {}) {
           onChangeText={setTags}
         />
       </ScrollView>
+
+      <UgcTermsModal
+        visible={ugcModalVisible}
+        onAccept={handleAcceptUgcTerms}
+        onCancel={() => {
+          setUgcModalVisible(false);
+          setPendingUserId(null);
+        }}
+      />
     </SafeAreaView>
   );
 }

@@ -11,6 +11,7 @@ export interface MobileProfile {
 
 export interface MobilePost {
   id: string;
+  authorId?: string;
   author: string;
   authorHandle?: string;
   authorAvatar?: string | null;

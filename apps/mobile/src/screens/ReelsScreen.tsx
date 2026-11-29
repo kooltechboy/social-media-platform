@@ -31,6 +31,12 @@ import {
   timeAgo,
 } from '../lib/format';
 import { resolveReelMediaUrl } from '../lib/mediaUpload';
+import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import {
+  buildExcludedAuthorIdSet,
+  fetchBlockedAndMutedIds,
+  type MobileReportTargetType,
+} from '../lib/safety';
 export { resolveReelMediaUrl };
 
 const Video = ExpoVideo as unknown as React.ComponentType<any>;
@@ -124,6 +130,13 @@ export function ReelsScreen({ navigation, route }: any = {}) {
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [newComment, setNewComment] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const [safetyTarget, setSafetyTarget] = useState<{
+    targetType: MobileReportTargetType;
+    targetId: string;
+    targetAuthorId?: string | null;
+    targetAuthorName?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (route?.params?.soundId !== undefined) {
@@ -154,17 +167,26 @@ export function ReelsScreen({ navigation, route }: any = {}) {
       setCurrentUserId(userId);
 
       let followingIds: string[] = [];
+      let excludedSet = new Set<string>();
       if (userId) {
-        const { data: followRows, error: followErr } = await supabase
-          .from('follows')
-          .select('following_id')
-          .eq('follower_id', userId);
-        if (!followErr && followRows) {
-          followingIds = followRows.map((row: any) => String(row.following_id));
+        const [followRes, safetyFilters] = await Promise.all([
+          supabase
+            .from('follows')
+            .select('following_id')
+            .eq('follower_id', userId),
+          fetchBlockedAndMutedIds(supabase, userId),
+        ]);
+        if (!followRes.error && followRes.data) {
+          followingIds = followRes.data.map((row: any) => String(row.following_id));
         }
+        excludedSet = buildExcludedAuthorIdSet(
+          safetyFilters.blockedIds,
+          safetyFilters.mutedIds
+        );
       }
       if (!isMountedRef.current) return;
       setFollowedCreatorIds(new Set(followingIds));
+      setExcludedAuthorIds(excludedSet);
 
       if (activeTab === 'following' && (!userId || followingIds.length === 0)) {
         setReels([]);
@@ -222,7 +244,9 @@ export function ReelsScreen({ navigation, route }: any = {}) {
       if (error) throw error;
       if (!isMountedRef.current) return;
 
-      const rows = (data || []) as any[];
+      const rows = ((data || []) as any[]).filter(
+        (r) => !r.creator_id || !excludedSet.has(String(r.creator_id))
+      );
       const videoIds = rows.map((r) => String(r.id));
 
       let likedSet = new Set<string>();
@@ -549,20 +573,23 @@ export function ReelsScreen({ navigation, route }: any = {}) {
           )
         `)
         .eq('video_id', reelId)
+        .eq('is_hidden', false)
         .order('created_at', { ascending: true })
         .limit(50);
 
       if (error) throw error;
       if (!isMountedRef.current) return;
 
-      const mapped: CommentItem[] = (data || []).map((c: any) => ({
-        id: String(c.id),
-        video_id: String(c.video_id),
-        author_id: String(c.author_id),
-        content: c.content,
-        created_at: c.created_at,
-        profiles: firstRelation(c.profiles),
-      }));
+      const mapped: CommentItem[] = (data || [])
+        .map((c: any) => ({
+          id: String(c.id),
+          video_id: String(c.video_id),
+          author_id: String(c.author_id),
+          content: c.content,
+          created_at: c.created_at,
+          profiles: firstRelation(c.profiles),
+        }))
+        .filter((c) => !excludedAuthorIds.has(c.author_id));
       setComments(mapped);
     } catch (err: any) {
       if (isMountedRef.current) {
@@ -1027,6 +1054,30 @@ export function ReelsScreen({ navigation, route }: any = {}) {
               </View>
             </TouchableOpacity>
 
+            {/* Safety Options (Report / Block) */}
+            <TouchableOpacity
+              style={styles.safetyRailBtn}
+              onPress={() =>
+                setSafetyTarget({
+                  targetType: 'video',
+                  targetId: item.id,
+                  targetAuthorId: item.creator_id,
+                  targetAuthorName: creatorName,
+                })
+              }
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Safety options for short by ${creatorName}`}
+            >
+              <View style={styles.railIconCircle}>
+                <Ionicons
+                  name="ellipsis-horizontal"
+                  size={22}
+                  color={TOKENS.textPrimary}
+                />
+              </View>
+            </TouchableOpacity>
+
             {/* Sound Disc Shortcut */}
             {item.sound_id ? (
               <TouchableOpacity
@@ -1279,6 +1330,25 @@ export function ReelsScreen({ navigation, route }: any = {}) {
                               • {relativeTime}
                             </Text>
                           ) : null}
+                          <TouchableOpacity
+                            style={styles.commentSafetyBtn}
+                            onPress={() =>
+                              setSafetyTarget({
+                                targetType: 'comment',
+                                targetId: item.id,
+                                targetAuthorId: item.author_id,
+                                targetAuthorName: label,
+                              })
+                            }
+                            accessibilityRole="button"
+                            accessibilityLabel={`Safety options for comment by ${label}`}
+                          >
+                            <Ionicons
+                              name="ellipsis-horizontal"
+                              size={16}
+                              color={TOKENS.textMuted}
+                            />
+                          </TouchableOpacity>
                         </View>
                         <Text style={styles.commentContent}>{item.content}</Text>
                       </View>
@@ -1324,6 +1394,32 @@ export function ReelsScreen({ navigation, route }: any = {}) {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <SafetyActionSheet
+        visible={Boolean(safetyTarget)}
+        onClose={() => setSafetyTarget(null)}
+        targetType={safetyTarget?.targetType || 'video'}
+        targetId={safetyTarget?.targetId || ''}
+        targetAuthorId={safetyTarget?.targetAuthorId}
+        targetAuthorName={safetyTarget?.targetAuthorName}
+        currentUserId={currentUserId}
+        onReported={({ targetType, targetId }) => {
+          if (targetType === 'video') {
+            setReels((prev) => prev.filter((r) => r.id !== targetId));
+          } else if (targetType === 'comment') {
+            setComments((prev) => prev.filter((c) => c.id !== targetId));
+          }
+        }}
+        onBlocked={(blockedUserId) => {
+          setExcludedAuthorIds((prev) => {
+            const next = new Set(prev);
+            next.add(blockedUserId);
+            return next;
+          });
+          setReels((prev) => prev.filter((r) => r.creator_id !== blockedUserId));
+          setComments((prev) => prev.filter((c) => c.author_id !== blockedUserId));
+        }}
+      />
     </View>
   );
 }
@@ -1852,5 +1948,18 @@ const styles = StyleSheet.create({
   sendButtonDisabled: {
     backgroundColor: TOKENS.raised,
     opacity: 0.5,
+  },
+  safetyRailBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  commentSafetyBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 'auto',
   },
 });

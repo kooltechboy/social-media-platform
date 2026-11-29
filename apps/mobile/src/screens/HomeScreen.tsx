@@ -30,9 +30,16 @@ import {
   initialsOf,
 } from '../lib/format';
 import { supabase, getCurrentUserId, type MobilePost } from '../lib/supabase';
+import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import {
+  buildExcludedAuthorIdSet,
+  fetchBlockedAndMutedIds,
+  type MobileReportTargetType,
+} from '../lib/safety';
 
 interface PostComment {
   id: string;
+  author_id?: string;
   content: string;
   created_at: string;
   profiles?: {
@@ -137,13 +144,32 @@ export function HomeScreen({ navigation }: any) {
   const [loadingComments, setLoadingComments] = useState(false);
   const [newCommentText, setNewCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [excludedAuthorIds, setExcludedAuthorIds] = useState<Set<string>>(new Set());
+  const [safetyTarget, setSafetyTarget] = useState<{
+    targetType: MobileReportTargetType;
+    targetId: string;
+    targetAuthorId?: string | null;
+    targetAuthorName?: string | null;
+  } | null>(null);
 
   const fetchDiscoveryData = useCallback(async (mode: HomeFeedMode = 'for_you') => {
     try {
+      const signedInUserId = await getCurrentUserId();
+      setCurrentUserId(signedInUserId);
+
+      const safetyFilters = await fetchBlockedAndMutedIds(supabase, signedInUserId);
+      const excludedSet = buildExcludedAuthorIdSet(
+        safetyFilters.blockedIds,
+        safetyFilters.mutedIds
+      );
+      setExcludedAuthorIds(excludedSet);
+
       let postsQuery = supabase
         .from('posts')
         .select(`
           id,
+          author_id,
           content,
           media_urls,
           link_preview,
@@ -163,6 +189,7 @@ export function HomeScreen({ navigation }: any) {
           )
         `)
         .eq('post_status', 'published')
+        .eq('is_hidden', false)
         .order('created_at', { ascending: false })
         .limit(20);
 
@@ -173,12 +200,11 @@ export function HomeScreen({ navigation }: any) {
       } else if (mode === 'live') {
         postsQuery = postsQuery.contains('cultural_tags', ['live']);
       } else if (mode === 'following') {
-        const currentUserId = await getCurrentUserId();
-        if (currentUserId) {
+        if (signedInUserId) {
           const { data: follows } = await supabase
             .from('follows')
             .select('following_id')
-            .eq('follower_id', currentUserId);
+            .eq('follower_id', signedInUserId);
           const ids = (follows || []).map((f: any) => f.following_id);
           if (ids.length > 0) {
             postsQuery = postsQuery.in('author_id', ids);
@@ -194,9 +220,10 @@ export function HomeScreen({ navigation }: any) {
         postsQuery,
         supabase
           .from('videos')
-          .select('id, title, view_count, profiles(display_name, username)')
+          .select('id, creator_id, title, view_count, profiles(display_name, username)')
           .eq('video_kind', 'reel')
           .eq('visibility', 'public')
+          .eq('moderation_status', 'approved')
           .order('view_count', { ascending: false })
           .limit(5),
         supabase
@@ -221,12 +248,18 @@ export function HomeScreen({ navigation }: any) {
       ]);
 
       if (postsRes.data) {
-        const formatted: MobilePost[] = postsRes.data.map((item: any) => {
+        const visiblePosts = postsRes.data.filter((item: any) => {
+          const p = firstRelation(item.profiles);
+          const authorId = item.author_id || p?.id;
+          return !authorId || !excludedSet.has(authorId);
+        });
+        const formatted: MobilePost[] = visiblePosts.map((item: any) => {
           const p = firstRelation(item.profiles);
           const authorDisplayName = profileLabel(p) || 'Member';
           const authorHandle = profileHandle(p);
           return {
             id: item.id,
+            authorId: item.author_id || p?.id || undefined,
             author: authorDisplayName,
             authorHandle: authorHandle || undefined,
             authorAvatar: p?.avatar_url || null,
@@ -244,19 +277,18 @@ export function HomeScreen({ navigation }: any) {
         setPosts(formatted);
 
         // Fetch real reaction and bookmark state for the signed-in user
-        const currentUserId = await getCurrentUserId();
-        const postIds = postsRes.data.map((p: any) => p.id);
-        if (currentUserId && postIds.length > 0) {
+        const postIds = visiblePosts.map((p: any) => p.id);
+        if (signedInUserId && postIds.length > 0) {
           const [likesRes, savesRes] = await Promise.all([
             supabase
               .from('post_reactions')
               .select('post_id')
-              .eq('user_id', currentUserId)
+              .eq('user_id', signedInUserId)
               .in('post_id', postIds),
             supabase
               .from('saved_posts')
               .select('post_id')
-              .eq('profile_id', currentUserId)
+              .eq('profile_id', signedInUserId)
               .in('post_id', postIds),
           ]);
           if (likesRes.data) {
@@ -278,15 +310,17 @@ export function HomeScreen({ navigation }: any) {
 
       if (reelsRes.data) {
         setReels(
-          reelsRes.data.map((r: any) => {
-            const p = firstRelation(r.profiles);
-            return {
-              id: r.id,
-              title: r.title || 'Short',
-              creator: profileLabel(p) || 'Creator',
-              views: `${formatCompactNumber(r.view_count)} views`,
-            };
-          })
+          reelsRes.data
+            .filter((r: any) => !r.creator_id || !excludedSet.has(r.creator_id))
+            .map((r: any) => {
+              const p = firstRelation(r.profiles);
+              return {
+                id: r.id,
+                title: r.title || 'Short',
+                creator: profileLabel(p) || 'Creator',
+                views: `${formatCompactNumber(r.view_count)} views`,
+              };
+            })
         );
       }
 
@@ -420,6 +454,7 @@ export function HomeScreen({ navigation }: any) {
         .from('comments')
         .select(`
           id,
+          author_id,
           content,
           created_at,
           profiles:author_id (
@@ -429,10 +464,14 @@ export function HomeScreen({ navigation }: any) {
           )
         `)
         .eq('post_id', post.id)
+        .eq('is_hidden', false)
         .order('created_at', { ascending: true })
         .limit(50);
       if (data && !error) {
-        setComments(data as unknown as PostComment[]);
+        const filteredComments = (data as unknown as PostComment[]).filter(
+          (c) => !c.author_id || !excludedAuthorIds.has(c.author_id)
+        );
+        setComments(filteredComments);
       } else {
         setComments([]);
       }
@@ -879,6 +918,23 @@ export function HomeScreen({ navigation }: any) {
                       {[post.authorHandle, post.time, post.location].filter(Boolean).join(' · ')}
                     </Text>
                   </View>
+
+                  <TouchableOpacity
+                    style={styles.safetyTriggerBtn}
+                    onPress={() =>
+                      setSafetyTarget({
+                        targetType: 'post',
+                        targetId: post.id,
+                        targetAuthorId: post.authorId,
+                        targetAuthorName: post.author,
+                      })
+                    }
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel={`More safety options for post by ${post.author}`}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={18} color={TOKENS.textMuted} />
+                  </TouchableOpacity>
                 </View>
 
                 {/* Post Body */}
@@ -1066,7 +1122,25 @@ export function HomeScreen({ navigation }: any) {
                       <View style={styles.commentBody}>
                         <View style={styles.commentMetaRow}>
                           <Text style={styles.commentAuthor}>{label}</Text>
-                          <Text style={styles.commentTime}>{timeAgo(item.created_at)}</Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={styles.commentTime}>{timeAgo(item.created_at)}</Text>
+                            <TouchableOpacity
+                              style={styles.safetyTriggerBtn}
+                              onPress={() =>
+                                setSafetyTarget({
+                                  targetType: 'comment',
+                                  targetId: item.id,
+                                  targetAuthorId: item.author_id,
+                                  targetAuthorName: label,
+                                })
+                              }
+                              activeOpacity={0.75}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Safety options for comment by ${label}`}
+                            >
+                              <Ionicons name="ellipsis-horizontal" size={16} color={TOKENS.textMuted} />
+                            </TouchableOpacity>
+                          </View>
                         </View>
                         <Text style={styles.commentContent}>{item.content}</Text>
                       </View>
@@ -1108,6 +1182,32 @@ export function HomeScreen({ navigation }: any) {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <SafetyActionSheet
+        visible={Boolean(safetyTarget)}
+        onClose={() => setSafetyTarget(null)}
+        targetType={safetyTarget?.targetType || 'post'}
+        targetId={safetyTarget?.targetId || ''}
+        targetAuthorId={safetyTarget?.targetAuthorId}
+        targetAuthorName={safetyTarget?.targetAuthorName}
+        currentUserId={currentUserId}
+        onReported={({ targetType, targetId }) => {
+          if (targetType === 'post') {
+            setPosts((prev) => prev.filter((p) => p.id !== targetId));
+          } else if (targetType === 'comment') {
+            setComments((prev) => prev.filter((c) => c.id !== targetId));
+          }
+        }}
+        onBlocked={(blockedUserId) => {
+          setExcludedAuthorIds((prev) => {
+            const next = new Set(prev);
+            next.add(blockedUserId);
+            return next;
+          });
+          setPosts((prev) => prev.filter((p) => p.authorId !== blockedUserId));
+          setComments((prev) => prev.filter((c) => c.author_id !== blockedUserId));
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1772,6 +1872,13 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 21,
     backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safetyTriggerBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
