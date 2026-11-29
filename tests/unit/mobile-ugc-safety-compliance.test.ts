@@ -398,7 +398,8 @@ describe('Mobile App Store UGC Safety Compliance (Apple 1.2 & Google Play)', () 
 
       const messagesContent = fs.readFileSync(path.join(mobileRoot, 'screens/MessagesScreen.tsx'), 'utf-8');
       expect(messagesContent).toContain("m.conversations?.kind === 'direct'");
-      expect(messagesContent).toContain("conv?.kind === 'direct'");
+      expect(messagesContent).toContain("conv.kind === 'direct'");
+      expect(messagesContent).toContain('if (convRes.error || !convRes.data)');
       expect(messagesContent).toContain('if (peerError)');
       expect(messagesContent).toContain('No Reportable Content Yet');
     });

@@ -349,6 +349,13 @@ export function MessagesScreen({ route }: any) {
           );
           return;
         }
+        if (convRes.error || !convRes.data) {
+          setSafetyFilterError(
+            convRes.error?.message ||
+              'Conversation could not be verified or is no longer available.'
+          );
+          return;
+        }
         setSafetyFilterError(null);
 
         const blockedSet = new Set(safetyFilters.blockedIds);
@@ -365,12 +372,12 @@ export function MessagesScreen({ route }: any) {
           kind?: string;
           title?: string | null;
           community_id?: string | null;
-        } | null;
+        };
 
         let resolvedOtherUserId: string | null = null;
-        let resolvedName: string = route?.params?.targetName || conv?.title || 'Direct Message';
+        let resolvedName: string = route?.params?.targetName || conv.title || 'Direct Message';
 
-        if (conv?.kind === 'direct') {
+        if (conv.kind === 'direct') {
           const { data: peerRow, error: peerError } = await supabase
             .from('conversation_members')
             .select('profile_id, profiles:profile_id(id, display_name, username)')
@@ -380,6 +387,7 @@ export function MessagesScreen({ route }: any) {
             .limit(1)
             .maybeSingle();
 
+          if (cancelled) return;
           if (peerError) {
             setSafetyFilterError(peerError.message || 'Unable to verify conversation participants.');
             return;
@@ -392,7 +400,7 @@ export function MessagesScreen({ route }: any) {
               : (peerRow as any).profiles;
             resolvedName =
               route?.params?.targetName ||
-              conv?.title ||
+              conv.title ||
               prof?.display_name ||
               prof?.username ||
               'Direct Message';
@@ -402,8 +410,8 @@ export function MessagesScreen({ route }: any) {
             Alert.alert('Conversation Unavailable', 'This user is blocked.');
             return;
           }
-        } else if (conv?.kind === 'group') {
-          resolvedName = route?.params?.targetName || conv?.title || 'Group Chat';
+        } else if (conv.kind === 'group') {
+          resolvedName = route?.params?.targetName || conv.title || 'Group Chat';
         }
 
         if (cancelled) return;
@@ -412,9 +420,9 @@ export function MessagesScreen({ route }: any) {
           name: resolvedName,
           preview: 'Conversation opened',
           unread: 0,
-          kind: conv?.kind,
+          kind: conv.kind,
           otherUserId: resolvedOtherUserId,
-          communityId: conv?.community_id ?? null,
+          communityId: conv.community_id ?? null,
         });
       } catch (err: any) {
         if (!cancelled) {
