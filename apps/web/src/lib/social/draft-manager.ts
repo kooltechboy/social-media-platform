@@ -19,13 +19,10 @@ export type ComposerDraftStatus = 'empty' | 'editing' | 'dirty' | 'saved' | 'pub
 export interface ComposerDraftData {
   id?: string;
   content: string;
-  audience?: string;
   mode?: string;
   isReel?: boolean;
   pollQuestion?: string;
   pollOptions?: string[];
-  selectedCommunityId?: string | null;
-  selectedCountryId?: string | null;
   taggedProductIds?: string[];
   taggedProducts?: Array<any>;
   linkPreviews?: any[];

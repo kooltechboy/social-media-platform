@@ -8,15 +8,12 @@ import {
   UploadCloud,
   CheckCircle,
   AlertCircle,
-  Globe,
-  Users,
   Lock,
   Camera,
   Loader2,
   Building2,
   User,
   Sparkles,
-  MapPin,
   Tag,
 } from 'lucide-react';
 import { CARIBBEAN_SOUNDS, type CaribbeanSound } from '../../lib/constants/caribbean-sounds';
@@ -50,28 +47,6 @@ const CATEGORIES = [
   { id: 'island_life', label: 'Island Life' },
 ];
 
-const CARIBBEAN_COUNTRIES = [
-  'Trinidad & Tobago',
-  'Jamaica',
-  'Barbados',
-  'Bahamas',
-  'Guyana',
-  'St. Lucia',
-  'Antigua & Barbuda',
-  'Grenada',
-  'St. Vincent & Grenadines',
-  'Belize',
-  'Haiti',
-  'Dominican Republic',
-  'Puerto Rico',
-  'US Virgin Islands',
-  'British Virgin Islands',
-  'Cayman Islands',
-  'Curacao',
-  'Aruba',
-  'Suriname',
-];
-
 export default function CreateShortModal({
   isOpen,
   onClose,
@@ -81,13 +56,12 @@ export default function CreateShortModal({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('culture');
-  const [selectedCountry, setSelectedCountry] = useState('');
   const [selectedSound, setSelectedSound] = useState<CaribbeanSound | null>(null);
   const [isSelectingSound, setIsSelectingSound] = useState(false);
   const [soundSearch, setSoundSearch] = useState('');
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<'public' | 'followers' | 'subscribers'>('public');
+  const [subscribersOnly, setSubscribersOnly] = useState(false);
   const [videoDuration, setVideoDuration] = useState<number>(30);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
@@ -195,12 +169,9 @@ export default function CreateShortModal({
       const formData = new FormData();
       formData.set('title', title.trim());
       formData.set('description', description.trim());
-      formData.set('visibility', visibility);
+      formData.set('visibility', subscribersOnly ? 'subscribers' : 'public');
       formData.set('category', category);
       formData.set('storagePath', scanResult.url);
-      if (selectedCountry) {
-        formData.set('locationTag', selectedCountry);
-      }
       if (selectedSound) {
         formData.set('soundId', selectedSound.id);
         formData.set('soundTitle', `${selectedSound.title} — ${selectedSound.artist}`);
@@ -428,26 +399,6 @@ export default function CreateShortModal({
               </div>
             </div>
 
-            {/* Island / Location Tag */}
-            <div>
-              <label className="text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-brand-coralPink" />
-                Caribbean Island / Location
-              </label>
-              <select
-                value={selectedCountry}
-                onChange={(e) => setSelectedCountry(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-brand-caribbeanSea"
-              >
-                <option value="">Caribbean Wide / All Islands</option>
-                {CARIBBEAN_COUNTRIES.map((country) => (
-                  <option key={country} value={country}>
-                    {country}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             {/* Caribbean Sound Selector */}
             <div>
               <label className="text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
@@ -502,49 +453,26 @@ export default function CreateShortModal({
               )}
             </div>
 
-            {/* Visibility Settings */}
+            {/* Visibility Toggle */}
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Audience Visibility
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setVisibility('public')}
-                  className={`flex flex-col items-center p-2.5 rounded-xl border text-center transition-all cursor-pointer min-h-[44px] ${
-                    visibility === 'public'
-                      ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Globe className="w-4 h-4 mb-1" />
-                  <span className="text-[11px] font-bold">Public</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVisibility('followers')}
-                  className={`flex flex-col items-center p-2.5 rounded-xl border text-center transition-all cursor-pointer min-h-[44px] ${
-                    visibility === 'followers'
-                      ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Users className="w-4 h-4 mb-1" />
-                  <span className="text-[11px] font-bold">Followers</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVisibility('subscribers')}
-                  className={`flex flex-col items-center p-2.5 rounded-xl border text-center transition-all cursor-pointer min-h-[44px] ${
-                    visibility === 'subscribers'
-                      ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Lock className="w-4 h-4 mb-1" />
-                  <span className="text-[11px] font-bold">Subscribers</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                aria-pressed={subscribersOnly}
+                onClick={() => setSubscribersOnly((prev) => !prev)}
+                className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl border text-left transition-all cursor-pointer min-h-[44px] ${
+                  subscribersOnly
+                    ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white'
+                    : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-xs font-bold">
+                  <Lock className="w-4 h-4 text-brand-caribbeanSea shrink-0" />
+                  <span>Subscribers Only</span>
+                </span>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {subscribersOnly ? 'Exclusive' : 'Public'}
+                </span>
+              </button>
             </div>
 
             {/* Status Messages */}

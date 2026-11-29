@@ -31,7 +31,6 @@ export default function StoryCreatorModal({ isOpen, onClose, onStoryCreated }: S
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [textContent, setTextContent] = useState('');
   const [bgGradient, setBgGradient] = useState(GRADIENTS[0].value);
-  const [audience, setAudience] = useState<'public' | 'friends' | 'close_friends'>('public');
   const [poll, setPoll] = useState({ question: '', optionA: '', optionB: '' });
   const [question, setQuestion] = useState({ prompt: '' });
   const [isPending, startTransition] = useTransition();
@@ -118,7 +117,7 @@ export default function StoryCreatorModal({ isOpen, onClose, onStoryCreated }: S
         backgroundColor: mode === 'text' ? bgGradient : undefined,
         pollData: mode === 'poll' ? poll : undefined,
         questionData: mode === 'question' ? question : undefined,
-        audienceMode: audience,
+        audienceMode: 'public',
       });
 
       setUploadStatus(null);
@@ -139,17 +138,6 @@ export default function StoryCreatorModal({ isOpen, onClose, onStoryCreated }: S
           <button onClick={onClose} className="p-2 rounded-full bg-black/50 text-white hover:bg-black/70">
             <X className="w-5 h-5" />
           </button>
-          <div className="flex gap-2">
-            <select
-              value={audience}
-              onChange={(e) => setAudience(e.target.value as any)}
-              className="bg-black/50 text-xs text-white border-none rounded-full px-3 py-1 outline-none"
-            >
-              <option value="public">🌎 Everyone</option>
-              <option value="friends">👥 Friends Only</option>
-              <option value="close_friends">⭐ Close Friends</option>
-            </select>
-          </div>
         </div>
 
         {/* Mode Selector */}

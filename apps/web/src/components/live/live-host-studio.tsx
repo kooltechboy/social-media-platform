@@ -28,6 +28,7 @@ import {
   Crown,
   Gift,
   Check,
+  Lock,
 } from 'lucide-react';
 import {
   LIVE_CATEGORIES,
@@ -89,9 +90,7 @@ export default function LiveHostStudio({ user }: LiveHostStudioProps) {
   // Stream Configuration & Broadcast State
   const [title, setTitle] = useState(`${user.displayName}'s Caribbean Live Session 🌴`);
   const [category, setCategory] = useState<string>('Culture & Talk');
-  const [accessLevel, setAccessLevel] = useState<StreamAccess>('public');
-  const [locationTag, setLocationTag] = useState('');
-  const [countryIso, setCountryIso] = useState('TTO');
+  const [subscribersOnly, setSubscribersOnly] = useState(false);
 
   const [isLive, setIsLive] = useState(false);
   const [livestreamId, setLivestreamId] = useState<string | null>(null);
@@ -375,12 +374,11 @@ export default function LiveHostStudio({ user }: LiveHostStudioProps) {
     setIsStarting(true);
 
     try {
+      const accessLevel: StreamAccess = subscribersOnly ? 'subscribers' : 'public';
       const res = await createLivestreamAction({
         title: title.trim(),
         accessLevel,
         category,
-        countryIso,
-        locationTag: locationTag || undefined,
       });
 
       if (res.error) {
@@ -766,12 +764,6 @@ export default function LiveHostStudio({ user }: LiveHostStudioProps) {
                 <span className="hidden sm:inline">Mirror</span>
               </button>
             </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-brand-sandstone/60 font-semibold hidden md:inline">
-                {locationTag}
-              </span>
-            </div>
           </div>
 
           {/* Pre-Live Configuration Deck (when not yet live) */}
@@ -808,53 +800,25 @@ export default function LiveHostStudio({ user }: LiveHostStudioProps) {
                   </select>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-brand-sandstone/80">Caribbean Territory</label>
-                  <select
-                    value={countryIso}
-                    onChange={(e) => setCountryIso(e.target.value)}
-                    className="w-full bg-brand-twilight border border-slate-700 rounded-2xl px-4 py-2.5 text-xs text-brand-sandstone focus:outline-none focus:border-brand-caribbeanSea cursor-pointer"
+                <div className="space-y-1.5 flex flex-col justify-end">
+                  <button
+                    type="button"
+                    aria-pressed={subscribersOnly}
+                    onClick={() => setSubscribersOnly((prev) => !prev)}
+                    className={`w-full flex items-center justify-between px-4 py-2.5 rounded-2xl border text-left transition-all cursor-pointer min-h-[44px] text-xs font-bold ${
+                      subscribersOnly
+                        ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white'
+                        : 'bg-brand-twilight border-slate-700 text-brand-sandstone hover:border-slate-600'
+                    }`}
                   >
-                    <option value="TTO">🇹🇹 Trinidad &amp; Tobago</option>
-                    <option value="JAM">🇯🇲 Jamaica</option>
-                    <option value="BRB">🇧🇧 Barbados</option>
-                    <option value="HTI">🇭🇹 Haiti</option>
-                    <option value="DMA">🇩🇲 Dominica</option>
-                    <option value="LCA">🇱🇨 Saint Lucia</option>
-                    <option value="GRD">🇬🇩 Grenada</option>
-                    <option value="VCT">🇻🇨 St. Vincent &amp; Grenadines</option>
-                    <option value="ATG">🇦🇬 Antigua &amp; Barbuda</option>
-                    <option value="KNA">🇰🇳 St. Kitts &amp; Nevis</option>
-                    <option value="BHS">🇧🇸 Bahamas</option>
-                    <option value="GUY">🇬🇾 Guyana</option>
-                    <option value="SUR">🇸🇷 Suriname</option>
-                    <option value="BLZ">🇧🇿 Belize</option>
-                    <option value="CAR">🌴 Pan-Caribbean / Diaspora</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-brand-sandstone/80">Audience Access Level</label>
-                  <select
-                    value={accessLevel}
-                    onChange={(e) => setAccessLevel(e.target.value as StreamAccess)}
-                    className="w-full bg-brand-twilight border border-slate-700 rounded-2xl px-4 py-2.5 text-xs text-brand-sandstone focus:outline-none focus:border-brand-caribbeanSea cursor-pointer"
-                  >
-                    <option value="public">Public (All Caribbean &amp; Diaspora)</option>
-                    <option value="followers">Followers Only</option>
-                    <option value="subscribers">Paid Subscribers Only</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5 md:col-span-2">
-                  <label className="text-xs font-bold text-brand-sandstone/80">Location / Island Tag (Optional)</label>
-                  <input
-                    type="text"
-                    value={locationTag}
-                    onChange={(e) => setLocationTag(e.target.value)}
-                    placeholder="e.g. Kingston, Port of Spain, Miami, London, or Pan-Caribbean"
-                    className="w-full bg-brand-twilight border border-slate-700 rounded-2xl px-4 py-2.5 text-xs text-brand-sandstone focus:outline-none focus:border-brand-caribbeanSea"
-                  />
+                    <span className="flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-brand-caribbeanSea shrink-0" />
+                      <span>Subscribers Only</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-brand-sandstone/60">
+                      {subscribersOnly ? 'Exclusive' : 'Public'}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>

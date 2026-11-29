@@ -334,4 +334,186 @@ describe('Sub-Project 2: Simplified Mainstream Posting Experience', () => {
       expect(result.post?.countryId).toBe(EXPLICIT_COUNTRY_ID);
     });
   });
+
+  describe('Task 2: Streamlined Web UniversalComposer, Creator Modals & Drafts', () => {
+    it('removes audience, country, and community dropdowns and mount metadata queries from UniversalComposer while preserving defaultCommunityId badge & core creation modes', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const composerSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/components/universal-composer.tsx'),
+        'utf-8'
+      );
+
+      expect(composerSrc).not.toContain('audience-select');
+      expect(composerSrc).not.toContain('country-select');
+      expect(composerSrc).not.toContain('community-select');
+      expect(composerSrc).not.toContain('AudienceSelection');
+      expect(composerSrc).not.toContain('All Caribbean');
+      expect(composerSrc).not.toContain('General Stream');
+      expect(composerSrc).not.toContain('allCountries');
+      expect(composerSrc).not.toContain('userCommunities');
+      expect(composerSrc).not.toContain("from('countries')");
+      expect(composerSrc).not.toContain("from('community_members')");
+
+      // Community silent passthrough & static read-only badge
+      expect(composerSrc).toContain('defaultCommunityId');
+      expect(composerSrc).toContain("formData.set('community_id', defaultCommunityId)");
+      expect(composerSrc).toContain('Posting in Community');
+      expect(composerSrc).toContain("formData.set('country_id', defaultCountryId)");
+
+      // Core flows remain 100% intact
+      expect(composerSrc).toContain('selectedIdentity');
+      expect(composerSrc).toContain('Publishing as:');
+      expect(composerSrc).toContain('ProductTaggingTray');
+      expect(composerSrc).toContain('EventComposerPanel');
+      expect(composerSrc).toContain('ReliefComposerPanel');
+      expect(composerSrc).toContain('scheduledAt');
+      expect(composerSrc).toContain('UgcTermsGateModal');
+      expect(composerSrc).toContain('uploadViaQuarantine');
+    });
+
+    it('removes audience selector from StoryCreatorModal and defaults audienceMode to public', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const storyModalSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/components/moments/story-creator-modal.tsx'),
+        'utf-8'
+      );
+
+      expect(storyModalSrc).not.toContain('Friends Only');
+      expect(storyModalSrc).not.toContain('Close Friends');
+      expect(storyModalSrc).not.toContain('close_friends');
+      expect(storyModalSrc).not.toContain('<select');
+      expect(storyModalSrc).toContain("audienceMode: 'public'");
+    });
+
+    it('streamlines CreateShortModal, CreateReelModal, and LiveHostStudio with an accessible Subscribers Only toggle defaulting to public', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+
+      const shortModalSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/components/shorts/create-short-modal.tsx'),
+        'utf-8'
+      );
+      expect(shortModalSrc).not.toContain('CARIBBEAN_COUNTRIES');
+      expect(shortModalSrc).not.toContain('Caribbean Wide / All Islands');
+      expect(shortModalSrc).not.toContain('selectedCountry');
+      expect(shortModalSrc).not.toContain("'followers'");
+      expect(shortModalSrc).toContain('Subscribers Only');
+      expect(shortModalSrc).toContain('aria-pressed={subscribersOnly}');
+      expect(shortModalSrc).toContain('min-h-[44px]');
+      expect(shortModalSrc).toContain('Lock');
+      expect(shortModalSrc).toContain("subscribersOnly ? 'subscribers' : 'public'");
+
+      const reelModalSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/components/reels/create-reel-modal.tsx'),
+        'utf-8'
+      );
+      expect(reelModalSrc).not.toContain("'followers'");
+      expect(reelModalSrc).not.toContain('Followers');
+      expect(reelModalSrc).toContain('Subscribers Only');
+      expect(reelModalSrc).toContain('aria-pressed={subscribersOnly}');
+      expect(reelModalSrc).toContain('min-h-[44px]');
+      expect(reelModalSrc).toContain('Lock');
+      expect(reelModalSrc).toContain("subscribersOnly ? 'subscribers' : 'public'");
+
+      const liveStudioSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/components/live/live-host-studio.tsx'),
+        'utf-8'
+      );
+      expect(liveStudioSrc).not.toContain('Public (All Caribbean');
+      expect(liveStudioSrc).not.toContain('Followers Only');
+      expect(liveStudioSrc).not.toContain('Paid Subscribers Only');
+      expect(liveStudioSrc).not.toContain('Caribbean Territory');
+      expect(liveStudioSrc).not.toContain('Location / Island Tag');
+      expect(liveStudioSrc).not.toContain('countryIso');
+      expect(liveStudioSrc).toContain('Subscribers Only');
+      expect(liveStudioSrc).toContain('aria-pressed={subscribersOnly}');
+      expect(liveStudioSrc).toContain('min-h-[44px]');
+      expect(liveStudioSrc).toContain('Lock');
+      expect(liveStudioSrc).toContain("subscribersOnly ? 'subscribers' : 'public'");
+    });
+
+    it('removes audience, selectedCountryId, and selectedCommunityId from ComposerDraftData while safely handling legacy drafts', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const draftManagerSrc = fs.readFileSync(
+        path.resolve(__dirname, '../../apps/web/src/lib/social/draft-manager.ts'),
+        'utf-8'
+      );
+
+      const interfaceMatch = draftManagerSrc.match(/export interface ComposerDraftData \{[\s\S]*?\}/);
+      expect(interfaceMatch).not.toBeNull();
+      const interfaceBody = interfaceMatch![0];
+      expect(interfaceBody).not.toContain('audience');
+      expect(interfaceBody).not.toContain('selectedCountryId');
+      expect(interfaceBody).not.toContain('selectedCommunityId');
+
+      // Behavioral verification with stubbed window/localStorage
+      const store = new Map<string, string>();
+      const storageMock = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, String(v));
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      };
+      class MockCustomEvent {
+        type: string;
+        detail: unknown;
+        constructor(type: string, opts?: { detail?: unknown }) {
+          this.type = type;
+          this.detail = opts?.detail;
+        }
+      }
+      vi.stubGlobal('CustomEvent', MockCustomEvent);
+      vi.stubGlobal('localStorage', storageMock);
+      vi.stubGlobal('sessionStorage', storageMock);
+      vi.stubGlobal('window', {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+        localStorage: storageMock,
+      });
+
+      const {
+        TUKUBI_COMPOSER_DRAFT_KEY,
+        saveComposerDraft,
+        getComposerDraft,
+      } = await import('../../apps/web/src/lib/social/draft-manager');
+
+      saveComposerDraft({ content: 'Streamlined post #carnival' });
+      const saved = getComposerDraft();
+      expect(saved?.content).toBe('Streamlined post #carnival');
+
+      // Legacy draft containing removed fields + meaningful content still restores cleanly
+      store.set(
+        TUKUBI_COMPOSER_DRAFT_KEY,
+        JSON.stringify({
+          content: 'Legacy draft content',
+          audience: 'caribbean',
+          selectedCountryId: 'JAM',
+          selectedCommunityId: 'comm-1',
+          updatedAt: Date.now(),
+        })
+      );
+      const legacyRestored = getComposerDraft();
+      expect(legacyRestored?.content).toBe('Legacy draft content');
+
+      // Legacy draft containing ONLY removed fields (no meaningful content) is discarded
+      store.set(
+        TUKUBI_COMPOSER_DRAFT_KEY,
+        JSON.stringify({
+          content: '   ',
+          audience: 'caribbean',
+          selectedCountryId: 'JAM',
+          selectedCommunityId: 'comm-1',
+          updatedAt: Date.now(),
+        })
+      );
+      expect(getComposerDraft()).toBeNull();
+    });
+  });
 });

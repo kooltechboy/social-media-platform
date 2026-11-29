@@ -170,13 +170,10 @@ describe('TUKUBI Post Composer Reliability & State Machine Engine', () => {
     it('stores and retrieves meaningful draft content in localStorage', () => {
       const mockDraft = {
         content: 'Draft content for Caribbean food festival',
-        audience: 'everyone',
         mode: 'text',
         isReel: false,
         pollQuestion: '',
         pollOptions: ['', ''],
-        selectedCommunityId: null,
-        selectedCountryId: 'JAM',
         taggedProductIds: [],
         linkPreviews: [
           {
@@ -207,13 +204,10 @@ describe('TUKUBI Post Composer Reliability & State Machine Engine', () => {
     it('clears draft deterministically when content is emptied or cleared', () => {
       saveComposerDraft({
         content: 'Temporary draft',
-        audience: 'everyone',
         mode: 'text',
         isReel: false,
         pollQuestion: '',
         pollOptions: [],
-        selectedCommunityId: null,
-        selectedCountryId: null,
         taggedProductIds: [],
         linkPreviews: [],
         mediaSummary: [],

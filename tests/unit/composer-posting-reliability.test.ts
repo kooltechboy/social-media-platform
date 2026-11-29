@@ -115,7 +115,6 @@ describe('Composer & Posting Reliability — Canonical Draft Lifecycle', () => {
 
     const draft: ComposerDraftPayload = {
       content: 'Celebrating Independence in Kingston!',
-      audience: 'caribbean',
       mode: 'text',
       isReel: false,
     };
@@ -125,7 +124,7 @@ describe('Composer & Posting Reliability — Canonical Draft Lifecycle', () => {
     const retrieved = getComposerDraft();
     expect(retrieved).not.toBeNull();
     expect(retrieved?.content).toBe('Celebrating Independence in Kingston!');
-    expect(retrieved?.audience).toBe('caribbean');
+    expect(retrieved?.mode).toBe('text');
     expect(retrieved?.updatedAt).toBeDefined();
 
     // Cleans up legacy keys upon saving

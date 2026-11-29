@@ -21,7 +21,6 @@ import {
   CheckCircle,
   AlertCircle,
   UploadCloud,
-  Globe,
   Users,
   Shield,
   Loader2,
@@ -84,8 +83,6 @@ export type ComposerMode =
   | 'event'
   | 'fundraiser'
   | 'alert';
-
-export type AudienceSelection = 'everyone' | 'friends' | 'local' | 'caribbean' | 'diaspora';
 
 export interface UniversalComposerProps {
   displayName?: string;
@@ -239,13 +236,8 @@ export default function UniversalComposer({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded || initialMode !== 'text' || (initialMedia && initialMedia.length > 0) || Boolean(quotedPost));
   const [mode, setMode] = useState<ComposerMode>(initialMode);
   const [content, setContent] = useState('');
-  const [audience, setAudience] = useState<AudienceSelection>('everyone');
   const [isReel, setIsReel] = useState(initialMode === 'reel');
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
-  const [selectedCommunityId, setSelectedCommunityId] = useState<string | null>(defaultCommunityId || null);
-  const [selectedCountryId, setSelectedCountryId] = useState<string | null>(defaultCountryId || null);
-  const [userCommunities, setUserCommunities] = useState<Array<{ id: string; name: string }>>([]);
-  const [allCountries, setAllCountries] = useState<Array<{ id: string; name: string; flag_emoji: string }>>([]);
 
   // Operating / Publishing Identity State
   const [identities, setIdentities] = useState<UserOperatingIdentity[]>([]);
@@ -425,12 +417,9 @@ export default function UniversalComposer({
       if (saved) {
         setRecoverableDraft(saved);
         if (saved.content) setContent(saved.content);
-        if (saved.audience) setAudience(saved.audience as any);
         if (saved.mode) setMode(saved.mode as any);
         if (saved.pollQuestion) setPollQuestion(saved.pollQuestion);
         if (saved.pollOptions) setPollOptions(saved.pollOptions);
-        if (saved.selectedCommunityId) setSelectedCommunityId(saved.selectedCommunityId);
-        if (saved.selectedCountryId) setSelectedCountryId(saved.selectedCountryId);
         if (Array.isArray(saved.taggedProducts) && saved.taggedProducts.length > 0) {
           setTaggedProducts(saved.taggedProducts);
         }
@@ -511,47 +500,6 @@ export default function UniversalComposer({
     };
   }, []);
 
-  // Fetch user communities and countries for tagging and feed routing
-  useEffect(() => {
-    let isMounted = true;
-    async function loadMetadata() {
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) return;
-
-      try {
-        const [countriesRes, authRes] = await Promise.all([
-          supabase.from('countries').select('id, name, flag_emoji').order('name'),
-          supabase.auth.getUser(),
-        ]);
-
-        if (isMounted && countriesRes.data) {
-          setAllCountries(countriesRes.data as Array<{ id: string; name: string; flag_emoji: string }>);
-        }
-
-        const effectiveUid = userId || authRes.data.user?.id;
-        if (isMounted && effectiveUid) {
-          const { data: comms } = await supabase
-            .from('community_members')
-            .select('community_id, communities(id, name)')
-            .eq('profile_id', effectiveUid);
-
-          if (comms && isMounted) {
-            const list = comms
-              .map((c: any) => c.communities)
-              .filter(Boolean) as Array<{ id: string; name: string }>;
-            setUserCommunities(list);
-          }
-        }
-      } catch {
-        // Non-blocking metadata load failure
-      }
-    }
-    loadMetadata();
-    return () => {
-      isMounted = false;
-    };
-  }, [userId]);
-
   // Auto-save draft with debouncing
   useEffect(() => {
     const uploadedMediaSummary = mediaList
@@ -571,13 +519,10 @@ export default function UniversalComposer({
       const timer = setTimeout(() => {
         saveComposerDraft({
           content,
-          audience,
           mode,
           isReel,
           pollQuestion,
           pollOptions,
-          selectedCommunityId,
-          selectedCountryId,
           taggedProductIds: taggedProducts.map((p) => p.id),
           taggedProducts,
           linkPreviews: resolvedLinkPreviews,
@@ -595,13 +540,10 @@ export default function UniversalComposer({
     }
   }, [
     content,
-    audience,
     mode,
     isReel,
     pollQuestion,
     pollOptions,
-    selectedCommunityId,
-    selectedCountryId,
     taggedProducts,
     resolvedLinkPreviews,
     mediaList,
@@ -1071,8 +1013,8 @@ export default function UniversalComposer({
         const eventRes = await createEventAction({
           ...eventInput,
           description: eventInput.description?.trim() || content.trim() || null,
-          country_iso: eventInput.country_iso || selectedCountryId || null,
-          community_id: selectedCommunityId || null,
+          country_iso: eventInput.country_iso || defaultCountryId || null,
+          community_id: defaultCommunityId || null,
         });
 
         if (eventRes.error) {
@@ -1097,8 +1039,8 @@ export default function UniversalComposer({
         const reliefRes = await createReliefCampaignAction({
           ...reliefInput,
           description: reliefInput.description?.trim() || content.trim() || reliefInput.title.trim(),
-          target_country_iso: reliefInput.target_country_iso || selectedCountryId || null,
-          community_id: selectedCommunityId || null,
+          target_country_iso: reliefInput.target_country_iso || defaultCountryId || null,
+          community_id: defaultCommunityId || null,
         });
 
         if (reliefRes.error) {
@@ -1174,8 +1116,8 @@ export default function UniversalComposer({
         finalContent = `🚨 **OFFICIAL CIVIC ADVISORY** 🚨\n\n${finalContent}`;
       }
 
-      // Map simplified audience to backend visibility and cultural tags
-      let backendVisibility: 'public' | 'followers' | 'friends' | 'private' = 'public';
+      // Default to public visibility and extract inline #hashtags cleanly
+      const backendVisibility = 'public' as const;
       const culturalTags: string[] = [];
 
       if (isReel || mode === 'reel') {
@@ -1184,28 +1126,12 @@ export default function UniversalComposer({
       if (isOfficialAlert) {
         culturalTags.push('civic_alert', 'official');
       }
-
-      switch (audience) {
-        case 'friends':
-          backendVisibility = 'friends';
-          culturalTags.push('friends');
-          break;
-        case 'local':
-          backendVisibility = 'public';
-          culturalTags.push('local');
-          break;
-        case 'caribbean':
-          backendVisibility = 'public';
-          culturalTags.push('caribbean');
-          break;
-        case 'diaspora':
-          backendVisibility = 'public';
-          culturalTags.push('diaspora');
-          break;
-        case 'everyone':
-        default:
-          backendVisibility = 'public';
-          break;
+      const inlineHashtags = finalContent.match(/#([\p{L}\p{N}_]{1,60})/gu) || [];
+      for (const rawTag of inlineHashtags) {
+        const normalized = rawTag.slice(1).toLowerCase();
+        if (normalized && !culturalTags.includes(normalized)) {
+          culturalTags.push(normalized);
+        }
       }
 
       const structuredMediaItems = uploadedMediaUrls.map((url, i) => {
@@ -1241,11 +1167,11 @@ export default function UniversalComposer({
         formData.set('link_preview', JSON.stringify(resolvedLinkPreviews[0]));
         formData.set('link_previews', JSON.stringify(resolvedLinkPreviews));
       }
-      if (selectedCommunityId) {
-        formData.set('community_id', selectedCommunityId);
+      if (defaultCommunityId) {
+        formData.set('community_id', defaultCommunityId);
       }
-      if (selectedCountryId) {
-        formData.set('country_id', selectedCountryId);
+      if (defaultCountryId) {
+        formData.set('country_id', defaultCountryId);
       }
       if (scheduledAt) {
         formData.set('scheduled_at', scheduledAt);
@@ -1743,68 +1669,15 @@ export default function UniversalComposer({
                     )}
                   </div>
 
-                  {/* Audience & Destination Selectors */}
-                  <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                    {/* Audience Selector */}
-                    <div className="relative inline-block">
-                      <select
-                        id="audience-select"
-                        value={audience}
-                        onChange={(e) => setAudience(e.target.value as AudienceSelection)}
-                        aria-label="Audience Visibility"
-                        className="bg-brand-twilight border border-brand-caribbeanSea/40 text-[11px] md:text-xs font-bold text-brand-caribbeanSea rounded-full pl-3 pr-7 py-1 md:py-1.5 focus:outline-none focus:border-brand-caribbeanSea cursor-pointer appearance-none shadow-sm"
-                      >
-                        <option value="everyone">🌍 Everyone</option>
-                        <option value="friends">🤝 Friends</option>
-                        <option value="local">🏝️ Local</option>
-                        <option value="caribbean">🌴 Caribbean</option>
-                        <option value="diaspora">✈️ Diaspora</option>
-                      </select>
-                      <ChevronDown className="w-3 h-3 md:w-3.5 md:h-3.5 text-brand-caribbeanSea absolute right-2.5 top-2 md:top-2.5 pointer-events-none" />
+                  {/* Static Community Destination Badge (when composing inside /communities/[slug]) */}
+                  {defaultCommunityId && (
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-twilight border border-brand-goldenHour/40 text-[11px] font-bold text-amber-300">
+                        <Users className="w-3 h-3" aria-hidden="true" />
+                        Posting in Community
+                      </span>
                     </div>
-
-                    {/* Caribbean Nation Target */}
-                    {allCountries.length > 0 && (
-                      <div className="relative inline-block">
-                        <select
-                          id="country-select"
-                          value={selectedCountryId || ''}
-                          onChange={(e) => setSelectedCountryId(e.target.value || null)}
-                          aria-label="Target Island Nation"
-                          className="bg-brand-twilight border border-brand-sunriseCoral/40 text-[11px] md:text-xs font-bold text-brand-sunriseCoral rounded-full pl-3 pr-7 py-1 md:py-1.5 focus:outline-none focus:border-brand-sunriseCoral cursor-pointer appearance-none shadow-sm"
-                        >
-                          <option value="">🌴 All Caribbean</option>
-                          {allCountries.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.flag_emoji || '🏝️'} {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown className="w-3 h-3 md:w-3.5 md:h-3.5 text-brand-sunriseCoral absolute right-2.5 top-2 md:top-2.5 pointer-events-none" />
-                      </div>
-                    )}
-
-                    {/* Community Destination Target */}
-                    {userCommunities.length > 0 && (
-                      <div className="relative inline-block">
-                        <select
-                          id="community-select"
-                          value={selectedCommunityId || ''}
-                          onChange={(e) => setSelectedCommunityId(e.target.value || null)}
-                          aria-label="Post to Community Guild"
-                          className="bg-brand-twilight border border-brand-goldenHour/40 text-[11px] md:text-xs font-bold text-amber-300 rounded-full pl-3 pr-7 py-1 md:py-1.5 focus:outline-none focus:border-brand-goldenHour cursor-pointer appearance-none shadow-sm"
-                        >
-                          <option value="">🔥 General Stream</option>
-                          {userCommunities.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              👥 {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown className="w-3 h-3 md:w-3.5 md:h-3.5 text-amber-300 absolute right-2.5 top-2 md:top-2.5 pointer-events-none" />
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
 

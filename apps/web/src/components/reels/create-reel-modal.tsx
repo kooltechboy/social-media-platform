@@ -12,8 +12,6 @@ import {
   Sliders,
   Sparkles,
   Lock,
-  Globe,
-  Users,
   Camera,
   Loader2,
 } from 'lucide-react';
@@ -46,7 +44,7 @@ export default function CreateReelModal({
   const [soundSearch, setSoundSearch] = useState('');
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<'public' | 'followers' | 'subscribers'>('public');
+  const [subscribersOnly, setSubscribersOnly] = useState(false);
   const [originalAudioVolume, setOriginalAudioVolume] = useState(100);
   const [trackVolume, setTrackVolume] = useState(80);
   const [videoDuration, setVideoDuration] = useState<number>(30);
@@ -120,7 +118,7 @@ export default function CreateReelModal({
 
       const formData = new FormData();
       formData.set('title', title.trim());
-      formData.set('visibility', visibility);
+      formData.set('visibility', subscribersOnly ? 'subscribers' : 'public');
       formData.set('storagePath', scanResult.url);
       if (selectedSound) {
         formData.set('soundId', selectedSound.id);
@@ -353,30 +351,26 @@ export default function CreateReelModal({
             <span className="text-[10px] text-brand-sandstone/40 text-right block">{title.length}/300</span>
           </div>
 
-          {/* Privacy */}
+          {/* Privacy Toggle */}
           <div>
-            <label className="text-xs font-bold text-slate-300 block mb-2">Audience &amp; Visibility</label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              {[
-                { id: 'public', label: 'Public', icon: <Globe className="w-3.5 h-3.5 text-brand-caribbeanSea" /> },
-                { id: 'followers', label: 'Followers', icon: <Users className="w-3.5 h-3.5 text-brand-goldenHour" /> },
-                { id: 'subscribers', label: 'Subscribers', icon: <Lock className="w-3.5 h-3.5 text-rose-400" /> },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setVisibility(opt.id as any)}
-                  className={`p-2.5 rounded-xl border flex items-center justify-center gap-1.5 font-bold transition-all ${
-                    visibility === opt.id
-                      ? 'bg-rose-500/20 border-rose-500 text-rose-300'
-                      : 'bg-brand-twilight border-slate-800 text-brand-sandstone/60 hover:text-slate-200'
-                  }`}
-                >
-                  {opt.icon}
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              aria-pressed={subscribersOnly}
+              onClick={() => setSubscribersOnly((prev) => !prev)}
+              className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl border text-left transition-all cursor-pointer min-h-[44px] text-xs font-bold ${
+                subscribersOnly
+                  ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                  : 'bg-brand-twilight border-slate-800 text-brand-sandstone/80 hover:text-slate-200'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>Subscribers Only</span>
+              </span>
+              <span className="text-[11px] font-semibold text-brand-sandstone/60">
+                {subscribersOnly ? 'Exclusive' : 'Public'}
+              </span>
+            </button>
           </div>
 
           {/* Modal Actions */}
