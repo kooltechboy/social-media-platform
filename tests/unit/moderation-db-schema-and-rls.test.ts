@@ -97,6 +97,8 @@ describe('Migration 00124: Content Moderation, Quarantine & UGC Safety', () => {
     expect(mediaTriggerMatch![0]).toContain('NEW.sha256_hex IS DISTINCT FROM OLD.sha256_hex');
     expect(mediaTriggerMatch![0]).toContain('NEW.perceptual_hash IS DISTINCT FROM OLD.perceptual_hash');
     expect(mediaTriggerMatch![0]).toContain('NEW.target_bucket IS DISTINCT FROM OLD.target_bucket');
+    expect(sql).toContain("'post-media'");
+    expect(sql).toContain("'page-media'");
     expect(sql).toContain('AND quarantine_reason IS NULL');
     expect(sql).toContain('AND scanned_at IS NULL');
     expect(sql).toContain("AND safety_signals = '{}'::jsonb");
@@ -104,7 +106,7 @@ describe('Migration 00124: Content Moderation, Quarantine & UGC Safety', () => {
     expect(sql).toContain('AND perceptual_hash IS NULL');
   });
 
-  it('scopes is_quarantine_object_locked to caller folder and owner to prevent cross-tenant oracle', () => {
+  it('scopes is_quarantine_object_locked to caller folder and owner without relying on current_user', () => {
     const sql = readFileSync(MIGRATION_PATH, 'utf8');
     const lockFnMatch = sql.match(
       /CREATE OR REPLACE FUNCTION public\.is_quarantine_object_locked[\s\S]*?\$\$;/
@@ -112,6 +114,8 @@ describe('Migration 00124: Content Moderation, Quarantine & UGC Safety', () => {
     expect(lockFnMatch).not.toBeNull();
     const lockFnSql = lockFnMatch![0];
 
+    expect(lockFnSql).not.toContain('current_user');
+    expect(lockFnSql).toContain("current_setting('role', true) IN ('postgres', 'supabase_admin') AND auth.uid() IS NULL");
     expect(lockFnSql).toContain("p_bucket IS DISTINCT FROM 'media-quarantine'");
     expect(lockFnSql).toContain('(storage.foldername(p_path))[1] IS DISTINCT FROM v_caller_uid::text');
     expect(lockFnSql).toContain('ma.owner_id = v_caller_uid');

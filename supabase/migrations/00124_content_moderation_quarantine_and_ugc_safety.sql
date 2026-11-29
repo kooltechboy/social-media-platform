@@ -91,6 +91,18 @@ CREATE POLICY media_assets_owner_insert ON public.media_assets
     WITH CHECK (
         (SELECT auth.uid()) = owner_id
         AND stage IN ('uploaded', 'processing')
+        AND target_bucket IN (
+            'post-media',
+            'story-media',
+            'avatars',
+            'product-images',
+            'community-banners',
+            'podcast-audio',
+            'podcast-video',
+            'caribbean-sounds',
+            'live-replays',
+            'page-media'
+        )
         AND legal_hold_until IS NULL
         AND promoted_storage_path IS NULL
         AND public_url IS NULL
@@ -371,9 +383,11 @@ DECLARE
     v_caller_uid UUID;
     v_is_privileged BOOLEAN;
 BEGIN
-    v_is_privileged := current_user IN ('postgres', 'supabase_admin')
-        OR current_setting('role', true) = 'service_role'
-        OR auth.role() = 'service_role';
+    v_is_privileged := (
+        current_setting('role', true) = 'service_role'
+        OR auth.role() = 'service_role'
+        OR (current_setting('role', true) IN ('postgres', 'supabase_admin') AND auth.uid() IS NULL)
+    );
 
     IF NOT v_is_privileged THEN
         v_caller_uid := auth.uid();
