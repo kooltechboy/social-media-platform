@@ -30,11 +30,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const { data: account } = await serviceClient
+  const { data: account, error: accountErr } = await serviceClient
     .from('accounts')
     .select('role, status')
     .or(`profile_id.eq.${user.id},id.eq.${user.id}`)
     .maybeSingle();
+
+  if (accountErr) {
+    return NextResponse.json({ error: accountErr.message || 'Account lookup failed.' }, { status: 500 });
+  }
+
   if (
     !account ||
     account.status !== 'active' ||
@@ -46,12 +51,16 @@ export async function POST(req: NextRequest) {
   const action = body.action as ModerationAction;
   const rationale: string | null = typeof body.rationale === 'string' ? body.rationale.slice(0, 500) : null;
 
-  // 1. Fetch the case details BEFORE recording an action (prevents non-superadmin actions on CSAM holds)
-  const { data: caseRow } = await serviceClient
+  // 1. Fetch the case details BEFORE executing side-effects or recording an action
+  const { data: caseRow, error: caseFetchErr } = await serviceClient
     .from('moderation_cases')
     .select('id, target_type, target_id, report_id, is_csam_redacted')
     .eq('id', body.caseId)
     .maybeSingle();
+
+  if (caseFetchErr) {
+    return NextResponse.json({ error: caseFetchErr.message || 'Failed to load case.' }, { status: 500 });
+  }
 
   if (!caseRow) {
     return NextResponse.json({ error: 'Moderation case not found.' }, { status: 404 });
@@ -64,26 +73,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 2. Insert the moderation action record
-  const { error: actionErr } = await serviceClient.from('moderation_actions').insert({
-    case_id: body.caseId,
-    moderator_id: user.id,
-    action,
-    rationale,
-  });
-
-  if (actionErr) {
-    return NextResponse.json({ error: actionErr.message }, { status: 500 });
-  }
-
-  // 3. Update the case status
-  const newStatus = action === 'escalate' ? 'escalated' : 'decided';
-  await serviceClient
-    .from('moderation_cases')
-    .update({ status: newStatus, decided_at: new Date().toISOString() })
-    .eq('id', body.caseId);
-
-  // 4. Apply side-effects to the target, linked report, and user notification (unless CSAM-redacted)
+  // 2. Execute target side-effects & legal-hold checks BEFORE committing case/action state
   const effect = await applyTargetModerationDecision({
     supabase: serviceClient,
     actorId: user.id,
@@ -101,6 +91,29 @@ export async function POST(req: NextRequest) {
       { error: effect.error || 'Failed to execute moderation side-effect.' },
       { status: effect.status || 500 }
     );
+  }
+
+  // 3. Insert the moderation action record
+  const { error: actionErr } = await serviceClient.from('moderation_actions').insert({
+    case_id: body.caseId,
+    moderator_id: user.id,
+    action,
+    rationale,
+  });
+
+  if (actionErr) {
+    return NextResponse.json({ error: actionErr.message }, { status: 500 });
+  }
+
+  // 4. Update the case status
+  const newStatus = action === 'escalate' ? 'escalated' : 'decided';
+  const { error: caseUpdateErr } = await serviceClient
+    .from('moderation_cases')
+    .update({ status: newStatus, decided_at: new Date().toISOString() })
+    .eq('id', body.caseId);
+
+  if (caseUpdateErr) {
+    return NextResponse.json({ error: caseUpdateErr.message }, { status: 500 });
   }
 
   // 5. Append-only audit log

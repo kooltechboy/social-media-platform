@@ -38,33 +38,50 @@ export default async function ModerationDashboard() {
   const supabase = await createModerationSupabaseClient();
   if (!supabase) redirect('/login');
 
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(moderator.role);
+
+  let queuedQuery = supabase
+    .from('moderation_cases')
+    .select('priority', { count: 'exact' })
+    .eq('status', 'queued');
+
+  let currentCaseQuery = supabase
+    .from('moderation_cases')
+    .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
+    .in('status', ['queued', 'assigned']);
+
+  let recentQuery = supabase
+    .from('moderation_cases')
+    .select('id, target_type, priority, status, is_csam_redacted, created_at');
+
+  let decidedTodayQuery = supabase
+    .from('moderation_cases')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'decided')
+    .gte('created_at', new Date(Date.now() - 86400000).toISOString());
+
+  if (!isSuperAdmin) {
+    queuedQuery = queuedQuery.eq('is_csam_redacted', false);
+    currentCaseQuery = currentCaseQuery.eq('is_csam_redacted', false);
+    recentQuery = recentQuery.eq('is_csam_redacted', false);
+    decidedTodayQuery = decidedTodayQuery.eq('is_csam_redacted', false);
+  }
+
   const [
     queuedResult,
     currentCaseResult,
     recentResult,
     decidedTodayResult,
   ] = await Promise.all([
-    supabase
-      .from('moderation_cases')
-      .select('priority', { count: 'exact' })
-      .eq('status', 'queued'),
-    supabase
-      .from('moderation_cases')
-      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
-      .in('status', ['queued', 'assigned'])
+    queuedQuery,
+    currentCaseQuery
       .order('priority', { ascending: true })
       .order('created_at', { ascending: true })
       .limit(1),
-    supabase
-      .from('moderation_cases')
-      .select('id, target_type, priority, status, created_at')
+    recentQuery
       .order('created_at', { ascending: false })
       .limit(10),
-    supabase
-      .from('moderation_cases')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'decided')
-      .gte('created_at', new Date(Date.now() - 86400000).toISOString()),
+    decidedTodayQuery,
   ]);
 
   const allQueued = (queuedResult.data ?? []) as Array<{ priority: string }>;

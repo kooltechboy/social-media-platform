@@ -1,5 +1,18 @@
 import type { AppealRecord, AppealState } from './types';
 
+function collectPriorModerators(appeal: AppealRecord): Set<string> {
+  const moderators = new Set<string>();
+  if (appeal.originalModeratorId) {
+    moderators.add(appeal.originalModeratorId);
+  }
+  if (Array.isArray(appeal.priorModeratorIds)) {
+    for (const id of appeal.priorModeratorIds) {
+      if (id) moderators.add(id);
+    }
+  }
+  return moderators;
+}
+
 export class AppealPolicy {
   public canSubmitAppeal(params: {
     appealState: AppealState | string | null;
@@ -13,7 +26,8 @@ export class AppealPolicy {
     if (appeal.isCsamRedacted) return false;
     if (appeal.state !== 'submitted') return false;
     if (!moderatorId) return false;
-    if (appeal.originalModeratorId && moderatorId === appeal.originalModeratorId) return false;
+    if (appeal.appellantId && moderatorId === appeal.appellantId) return false;
+    if (collectPriorModerators(appeal).has(moderatorId)) return false;
     return true;
   }
 
@@ -21,7 +35,11 @@ export class AppealPolicy {
     if (appeal.isCsamRedacted) {
       throw new Error('CSAM legal-hold cases cannot be overturned via user appeal');
     }
-    if (reviewerId && appeal.originalModeratorId && reviewerId === appeal.originalModeratorId) {
+    const effectiveReviewer = reviewerId ?? appeal.reviewModeratorId ?? undefined;
+    if (effectiveReviewer && appeal.appellantId && effectiveReviewer === appeal.appellantId) {
+      throw new Error('Appellant cannot adjudicate their own appeal');
+    }
+    if (effectiveReviewer && collectPriorModerators(appeal).has(effectiveReviewer)) {
       throw new Error('Appeal must be adjudicated by an independent moderator');
     }
     if (appeal.state !== 'under_review') {

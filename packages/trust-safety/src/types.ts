@@ -48,6 +48,7 @@ export interface AppealRecord {
   caseId: string;
   appellantId: string;
   originalModeratorId: string | null;
+  priorModeratorIds?: string[];
   reviewModeratorId: string | null;
   state: AppealState;
   isCsamRedacted?: boolean;

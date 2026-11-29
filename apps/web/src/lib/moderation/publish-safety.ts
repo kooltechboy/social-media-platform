@@ -157,7 +157,9 @@ export async function lockdownCsamPublishAttempt(params: {
             ? await serverClient.auth.getSession().catch(() => null)
             : null;
         const jwt = sessionRes?.data?.session?.access_token;
-        await adminAuth.signOut(jwt || params.userId, 'global');
+        if (typeof jwt === 'string' && jwt.trim().length > 0) {
+          await adminAuth.signOut(jwt.trim(), 'global');
+        }
       }
     } catch {
       // Non-fatal in mocked/partial test environments
@@ -218,6 +220,21 @@ export async function screenPublishAudioBytes(params: {
   });
 
   if (outcome.csamDetected) {
+    if (serviceClient?.storage) {
+      try {
+        await serviceClient.storage.from('media-quarantine').upload(params.storagePath, params.bytes, {
+          contentType: params.mimeType,
+          upsert: false,
+        });
+      } catch (uploadErr) {
+        logger.error('[publish-safety] Failed to preserve CSAM audio in media-quarantine', uploadErr, {
+          userId: params.userId,
+          surface: params.surface,
+          storagePath: params.storagePath,
+        });
+      }
+    }
+
     await lockdownCsamPublishAttempt({
       userId: params.userId,
       surface: params.surface,

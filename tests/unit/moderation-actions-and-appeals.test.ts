@@ -43,6 +43,8 @@ const mockState = vi.hoisted(() => ({
   },
   storageBuckets: new Map<string, Map<string, Uint8Array>>(),
   storageOps: [] as Array<{ op: string; bucket: string; path?: string; paths?: string[] }>,
+  storageUploadFailBucket: null as string | null,
+  authAdminCalls: [] as Array<{ op: string; arg: any; extra?: any }>,
   idSeq: 0,
 }));
 
@@ -129,6 +131,15 @@ class MockQueryBuilder {
   in(col: string, vals: unknown[]) {
     this.filterMeta.push([`in:${col}`, vals]);
     this.filters.push((row) => vals.includes(row[col]));
+    return this;
+  }
+
+  contains(col: string, vals: unknown[]) {
+    this.filterMeta.push([`contains:${col}`, vals]);
+    this.filters.push((row) => {
+      const target = row[col];
+      return Array.isArray(target) && vals.every((v) => target.includes(v));
+    });
     return this;
   }
 
@@ -305,8 +316,14 @@ function buildMockSupabaseClient() {
         error: mockState.anonUser ? null : new Error('No session'),
       })),
       admin: {
-        updateUserById: vi.fn(async () => ({ data: {}, error: null })),
-        signOut: vi.fn(async () => ({ error: null })),
+        updateUserById: vi.fn(async (id: string, opts: any) => {
+          mockState.authAdminCalls.push({ op: 'updateUserById', arg: id, extra: opts });
+          return { data: {}, error: null };
+        }),
+        signOut: vi.fn(async (jwt: string, scope?: string) => {
+          mockState.authAdminCalls.push({ op: 'signOut', arg: jwt, extra: scope });
+          return { error: null };
+        }),
       },
     },
     from: vi.fn((table: string) => new MockQueryBuilder(table)),
@@ -324,6 +341,9 @@ function buildMockSupabaseClient() {
         }),
         upload: vi.fn(async (path: string, data: Uint8Array | Buffer) => {
           mockState.storageOps.push({ op: 'upload', bucket, path });
+          if (mockState.storageUploadFailBucket === bucket) {
+            return { data: null, error: { message: 'Simulated storage upload failure' } };
+          }
           const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
           getBucket(bucket).set(path, bytes);
           return { data: { path }, error: null };
@@ -439,6 +459,8 @@ describe('Task 4: Moderation Actions, Atomic Reporting, Feed Suppression, Two-Pe
     mockState.rpcCalls = [];
     mockState.storageBuckets.clear();
     mockState.storageOps = [];
+    mockState.storageUploadFailBucket = null;
+    mockState.authAdminCalls = [];
     mockState.idSeq = 0;
     mockState.staffRole = 'moderator';
     mockState.staffAuthorized = true;
@@ -1160,6 +1182,325 @@ describe('Task 4: Moderation Actions, Atomic Reporting, Feed Suppression, Two-Pe
       expect(ncmecSource).not.toMatch(/<img\b|<video\b|<audio\b/i);
       expect(webModSource).toContain('is_csam_redacted');
       expect(appModSource).toContain('is_csam_redacted');
+
+      // Critical #1: general moderator queues & appeals pages filter out is_csam_redacted = false
+      const webAppealsSource = readFileSync(
+        resolve(process.cwd(), 'apps/web/src/app/moderation/appeals/page.tsx'),
+        'utf8'
+      );
+      const appAppealsSource = readFileSync(
+        resolve(process.cwd(), 'apps/moderation/src/app/appeals/page.tsx'),
+        'utf8'
+      );
+      expect(webModSource).toContain(".eq('is_csam_redacted', false)");
+      expect(appModSource).toContain(".eq('is_csam_redacted', false)");
+      expect(webAppealsSource).toContain(".eq('is_csam_redacted', false)");
+      expect(appAppealsSource).toContain(".eq('is_csam_redacted', false)");
+    });
+  });
+
+  describe('7. Fix Round 1: Multi-action two-person rule, self-appeal automated hold, legal_hold preservation, CSAM voice quarantine & edit/reel screening', () => {
+    it('blocks ANY prior moderator on a multi-action case and blocks staff self-appeals on automated holds', async () => {
+      const THIRD_MOD_ID = '91919191-9191-4919-8919-919191919191';
+      mockState.anonUser = { id: MODERATOR_ID, email: 'mod1@tukubi.test' };
+      getTable('accounts').push(
+        { id: MODERATOR_ID, profile_id: MODERATOR_ID, role: 'moderator', status: 'active' },
+        { id: SECOND_MOD_ID, profile_id: SECOND_MOD_ID, role: 'moderator', status: 'active' }
+      );
+      getTable('posts').push({ id: TARGET_POST_ID, author_id: AUTHOR_ID, is_hidden: true });
+      getTable('moderation_cases').push({
+        id: CASE_ID,
+        target_type: 'post',
+        target_id: TARGET_POST_ID,
+        appeal_status: 'submitted',
+        status: 'appealed',
+        is_csam_redacted: false,
+        appellant_id: AUTHOR_ID,
+      });
+      // First action by MODERATOR_ID (escalate), later action by THIRD_MOD_ID (remove)
+      getTable('moderation_actions').push(
+        {
+          id: '20202020-2020-4020-8020-202020202021',
+          case_id: CASE_ID,
+          moderator_id: MODERATOR_ID,
+          action: 'escalate',
+          created_at: '2026-11-28T00:00:00Z',
+        },
+        {
+          id: '20202020-2020-4020-8020-202020202022',
+          case_id: CASE_ID,
+          moderator_id: THIRD_MOD_ID,
+          action: 'remove',
+          created_at: '2026-11-28T01:00:00Z',
+        }
+      );
+
+      const { POST } = await import('../../apps/moderation/src/app/api/moderation/appeal/route');
+      const priorModRes = await POST(
+        makeRequest('http://localhost/api/moderation/appeal', {
+          caseId: CASE_ID,
+          decision: 'overturned',
+        }) as never
+      );
+      expect(priorModRes.status).toBe(403);
+
+      // Staff self-appeal on automated hold (0 prior moderation_actions, appellant_id: null, target author is SECOND_MOD_ID)
+      const AUTO_CASE_ID = '30303030-3030-4030-8030-303030303030';
+      const STAFF_POST_ID = '40404040-4040-4040-8040-404040404040';
+      mockState.anonUser = { id: SECOND_MOD_ID, email: 'mod2@tukubi.test' };
+      getTable('posts').push({ id: STAFF_POST_ID, author_id: SECOND_MOD_ID, is_hidden: true });
+      getTable('moderation_cases').push({
+        id: AUTO_CASE_ID,
+        target_type: 'post',
+        target_id: STAFF_POST_ID,
+        source: 'automated_scan',
+        appeal_status: 'submitted',
+        status: 'appealed',
+        is_csam_redacted: false,
+        appellant_id: null,
+      });
+
+      const selfAutomatedRes = await POST(
+        makeRequest('http://localhost/api/moderation/appeal', {
+          caseId: AUTO_CASE_ID,
+          decision: 'overturned',
+        }) as never
+      );
+      expect(selfAutomatedRes.status).toBe(403);
+      expect(getTable('posts').find((p) => p.id === STAFF_POST_ID)?.is_hidden).toBe(true);
+    });
+
+    it('preserves active legal_hold_until media_asset on remove and refuses allow with 403 without mutating case to decided', async () => {
+      mockState.anonUser = { id: SUPERADMIN_ID, email: 'sa@tukubi.test' };
+      getTable('accounts').push({
+        id: SUPERADMIN_ID,
+        profile_id: SUPERADMIN_ID,
+        role: 'superadmin',
+        status: 'active',
+      });
+
+      const HELD_ASSET_ID = '50505050-5050-4050-8050-505050505050';
+      const HELD_CASE_ID = '60606060-6060-4060-8060-606060606060';
+      const futureHold = new Date(Date.now() + 90 * 86400_000).toISOString();
+      const heldPath = `${AUTHOR_ID}/held-evidence.jpg`;
+
+      getTable('media_assets').push({
+        id: HELD_ASSET_ID,
+        owner_id: AUTHOR_ID,
+        storage_path: heldPath,
+        target_bucket: 'post-media',
+        mime_type: 'image/jpeg',
+        stage: 'quarantined',
+        legal_hold_until: futureHold,
+      });
+      getTable('moderation_cases').push({
+        id: HELD_CASE_ID,
+        target_type: 'media_asset',
+        target_id: HELD_ASSET_ID,
+        is_csam_redacted: false,
+        status: 'queued',
+      });
+      getBucket('media-quarantine').set(heldPath, new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+
+      const { POST } = await import('../../apps/moderation/src/app/api/moderation/action/route');
+
+      // 1. allow on active legal_hold_until -> 403, no public upload, case remains 'queued'
+      const allowHeldRes = await POST(
+        makeRequest('http://localhost/api/moderation/action', {
+          caseId: HELD_CASE_ID,
+          action: 'allow',
+        }) as never
+      );
+      expect(allowHeldRes.status).toBe(403);
+      expect(getBucket('post-media').has(heldPath)).toBe(false);
+      expect(getTable('moderation_cases')[0].status).toBe('queued');
+      expect(getTable('moderation_actions')).toHaveLength(0);
+
+      // 2. remove on active legal_hold_until -> 200, object is preserved in media-quarantine
+      const removeHeldRes = await POST(
+        makeRequest('http://localhost/api/moderation/action', {
+          caseId: HELD_CASE_ID,
+          action: 'remove',
+        }) as never
+      );
+      expect(removeHeldRes.status).toBe(200);
+      expect(getBucket('media-quarantine').has(heldPath)).toBe(true);
+      expect(
+        mockState.storageOps.filter((op) => op.op === 'remove' && op.bucket === 'media-quarantine')
+      ).toHaveLength(0);
+    });
+
+    it('screens case-insensitive DATA:audio voice notes, rejects upload failures cleanly, and preserves CSAM audio in media-quarantine without UUID signOut', async () => {
+      getTable('conversation_members').push({
+        conversation_id: CONVERSATION_ID,
+        profile_id: AUTHOR_ID,
+        role: 'member',
+        status: 'active',
+        left_at: null,
+      });
+      getTable('conversations').push({ id: CONVERSATION_ID, kind: 'group' });
+
+      const { sendMessageAction } = await import('../../apps/web/src/lib/messaging/actions');
+
+      // 1. Uppercase DATA:audio disguise cannot bypass screening
+      const upperBadFd = new FormData();
+      upperBadFd.set('conversationId', CONVERSATION_ID);
+      upperBadFd.set('message_kind', 'voice');
+      upperBadFd.set(
+        'audio_url',
+        `  DATA:audio/mpeg;base64,${Buffer.from('<svg onload=alert(1)>').toString('base64')}`
+      );
+      const upperBadRes = await sendMessageAction({ error: null }, upperBadFd);
+      expect(upperBadRes.error).toBeTruthy();
+      expect(getTable('messages')).toHaveLength(0);
+
+      // 2. Storage failure on clean audio returns error instead of persisting raw base64 data URI
+      const validOggBytes = Buffer.from([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00]);
+      mockState.storageUploadFailBucket = 'post-media';
+      const uploadFailFd = new FormData();
+      uploadFailFd.set('conversationId', CONVERSATION_ID);
+      uploadFailFd.set('message_kind', 'voice');
+      uploadFailFd.set('audio_url', `data:audio/ogg;base64,${validOggBytes.toString('base64')}`);
+      const failRes = await sendMessageAction({ error: null }, uploadFailFd);
+      expect(failRes.error).toBeTruthy();
+      expect(getTable('messages')).toHaveLength(0);
+      mockState.storageUploadFailBucket = null;
+
+      // 3. CSAM hash match in voice note preserves bytes in media-quarantine and never calls signOut with UUID
+      const { computeSha256Hex } = await import('../../packages/trust-safety/src/index');
+      const csamAudioBytes = Buffer.from([0x4f, 0x67, 0x67, 0x53, 0xde, 0xad, 0xbe, 0xef]);
+      getTable('blocked_media_hashes').push({
+        id: '70707070-7070-4070-8070-707070707070',
+        sha256_hex: computeSha256Hex(new Uint8Array(csamAudioBytes)),
+        category: 'csam',
+        source: 'ncmec_audio_test',
+      });
+      const csamAudioFd = new FormData();
+      csamAudioFd.set('conversationId', CONVERSATION_ID);
+      csamAudioFd.set('message_kind', 'voice');
+      csamAudioFd.set('audio_url', `data:audio/ogg;base64,${csamAudioBytes.toString('base64')}`);
+      const csamRes = await sendMessageAction({ error: null }, csamAudioFd);
+      expect(csamRes.error).toBeTruthy();
+      expect(getTable('csam_incident_reports')).toHaveLength(1);
+      const qPath = getTable('csam_incident_reports')[0].quarantine_path;
+      expect(getBucket('media-quarantine').has(qPath)).toBe(true);
+      expect(mockState.authAdminCalls.filter((c) => c.op === 'signOut')).toHaveLength(0);
+    });
+
+    it('screens post/message edits, screens Reel publish/comments, filters fetchMoreReelsAction, and syncs video companion posts', async () => {
+      const { updatePostAction } = await import('../../apps/web/src/lib/social/actions');
+      const { editMessageAction } = await import('../../apps/web/src/lib/messaging/actions');
+      const { publishReelAction, postReelCommentAction, fetchMoreReelsAction } = await import(
+        '../../apps/web/src/lib/media/reel-actions'
+      );
+
+      // Post edit screening
+      getTable('posts').push({
+        id: TARGET_POST_ID,
+        author_id: AUTHOR_ID,
+        created_by_user_id: AUTHOR_ID,
+        content: 'Clean initial post',
+        is_hidden: false,
+      });
+      const csamEdit = await updatePostAction(TARGET_POST_ID, { content: 'csam cp links' });
+      expect(csamEdit.success).toBe(false);
+
+      const phishEdit = await updatePostAction(TARGET_POST_ID, {
+        content: 'Updated with https://paypal-verify.tk/login',
+      });
+      expect(phishEdit.success).toBe(true);
+      expect(getTable('posts')[0].is_hidden).toBe(true);
+
+      // Message edit screening
+      const MSG_ID = '80808080-8080-4080-8080-808080808080';
+      getTable('messages').push({
+        id: MSG_ID,
+        sender_id: AUTHOR_ID,
+        conversation_id: CONVERSATION_ID,
+        body: 'Initial friendly message',
+        created_at: new Date().toISOString(),
+      });
+      const dmEditRes = await editMessageAction(
+        MSG_ID,
+        'Send 100 usdt and receive guaranteed double your money https://paypal-verify.tk'
+      );
+      expect(dmEditRes.success).toBe(false);
+
+      // Reel publish & comment screening + moderation_status filtering
+      const csamReelFd = new FormData();
+      csamReelFd.set('title', 'csam cp links');
+      csamReelFd.set('storagePath', 'https://cdn.tukubi.test/bad-reel.mp4');
+      expect((await publishReelAction(csamReelFd)).success).toBe(false);
+
+      const scamReelFd = new FormData();
+      scamReelFd.set('title', 'Send 100 usdt and receive guaranteed double your money');
+      scamReelFd.set('storagePath', 'https://cdn.tukubi.test/scam-reel.mp4');
+      const scamReelRes = await publishReelAction(scamReelFd);
+      expect(scamReelRes.success).toBe(true);
+      const flaggedReelId = scamReelRes.data.id;
+      expect(getTable('videos').find((v) => v.id === flaggedReelId)?.moderation_status).toBe('flagged');
+      expect(
+        getTable('posts').find(
+          (p) => Array.isArray(p.media_urls) && p.media_urls.includes('https://cdn.tukubi.test/scam-reel.mp4')
+        )?.is_hidden
+      ).toBe(true);
+
+      const csamReelComment = await postReelCommentAction(flaggedReelId, 'cp links');
+      expect(csamReelComment.success).toBe(false);
+
+      // fetchMoreReelsAction excludes flagged/rejected reels
+      getTable('videos').push({
+        id: TARGET_VIDEO_ID,
+        creator_id: AUTHOR_ID,
+        title: 'Clean Soca Reel',
+        video_kind: 'reel',
+        visibility: 'public',
+        moderation_status: 'approved',
+        storage_path: 'https://cdn.tukubi.test/clean-reel.mp4',
+        duration_seconds: 15,
+        created_at: '2026-11-28T12:00:00Z',
+      });
+      const reelsFeed = await fetchMoreReelsAction({ limit: 10 });
+      expect(reelsFeed.reels.map((r) => r.id)).toEqual([TARGET_VIDEO_ID]);
+
+      // Companion post synchronization when video appeal is overturned
+      getTable('posts').push({
+        id: '90909090-9090-4090-8090-909090909090',
+        author_id: AUTHOR_ID,
+        media_urls: ['https://cdn.tukubi.test/scam-reel.mp4'],
+        is_hidden: true,
+      });
+      getTable('moderation_cases').push({
+        id: CASE_ID,
+        target_type: 'video',
+        target_id: flaggedReelId,
+        appeal_status: 'submitted',
+        status: 'appealed',
+        is_csam_redacted: false,
+        appellant_id: AUTHOR_ID,
+      });
+      mockState.anonUser = { id: SECOND_MOD_ID, email: 'mod2@tukubi.test' };
+      getTable('accounts').push({
+        id: SECOND_MOD_ID,
+        profile_id: SECOND_MOD_ID,
+        role: 'moderator',
+        status: 'active',
+      });
+
+      const { POST: appealPost } = await import('../../apps/moderation/src/app/api/moderation/appeal/route');
+      const overturnRes = await appealPost(
+        makeRequest('http://localhost/api/moderation/appeal', {
+          caseId: CASE_ID,
+          decision: 'overturned',
+        }) as never
+      );
+      expect(overturnRes.status).toBe(200);
+      expect(getTable('videos').find((v) => v.id === flaggedReelId)?.moderation_status).toBe('approved');
+      expect(
+        getTable('posts')
+          .filter((p) => Array.isArray(p.media_urls) && p.media_urls.includes('https://cdn.tukubi.test/scam-reel.mp4'))
+          .every((p) => p.is_hidden === false)
+      ).toBe(true);
     });
   });
 });

@@ -3,7 +3,11 @@
 import { revalidatePath } from 'next/cache';
 import { CaribAIEngine } from '@caribbean/ai';
 import { validateComposer, type FeedMode } from '@caribbean/social';
-import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
+import {
+  createServiceSupabaseClient,
+  createSupabaseServerClient,
+  getCurrentUser,
+} from '../supabase/server';
 import { ensureUserProfile } from '../auth/user-sync';
 import { buildRankedFeed, invalidateFeedCache } from '../feed/ranking';
 import { hydratePostsEngagement } from '../feed/hydrate-posts';
@@ -1683,13 +1687,29 @@ export async function updatePostAction(
     return { success: false, error: 'You do not have permission to edit this post.' };
   }
 
+  let holdEditForReviewOutcome: MediaScanOutcome | null = null;
+
+  if (cleanContent !== undefined && cleanContent.length > 0) {
+    const screened = await screenPublishText({
+      userId: user.id,
+      surface: 'post',
+      text: cleanContent,
+    });
+    if (screened.decision === 'restrict' || screened.csamDetected) {
+      return { success: false, error: 'This post edit violates Tukubi Safety Policies and cannot be saved.' };
+    }
+    if (screened.decision === 'review') {
+      holdEditForReviewOutcome = screened.outcome;
+    }
+  }
+
   const updatePayload: Record<string, any> = {
     updated_at: new Date().toISOString(),
   };
 
   if (cleanContent !== undefined) {
     updatePayload.content = cleanContent || null;
-    if (cleanContent) {
+    if (cleanContent && !holdEditForReviewOutcome) {
       const detected = detectUrls(cleanContent);
       if (detected.hasUrls && detected.primaryUrl) {
         try {
@@ -1710,7 +1730,16 @@ export async function updatePostAction(
     updatePayload.cultural_tags = input.culturalTags;
   }
 
-  const { data, error } = await supabase
+  let updateClient = supabase;
+  if (holdEditForReviewOutcome) {
+    const serviceClient = await createServiceSupabaseClient();
+    if (serviceClient) {
+      updateClient = serviceClient;
+    }
+    updatePayload.is_hidden = true;
+  }
+
+  const { data, error } = await updateClient
     .from('posts')
     .update(updatePayload)
     .eq('id', postId)
@@ -1720,6 +1749,15 @@ export async function updatePostAction(
   if (error) {
     console.error('[updatePostAction] Error updating post:', error);
     return { success: false, error: error.message };
+  }
+
+  if (holdEditForReviewOutcome) {
+    await queueAutomatedReviewCase({
+      targetType: 'post',
+      targetId: postId,
+      actorId: user.id,
+      outcome: holdEditForReviewOutcome,
+    });
   }
 
   await invalidateFeedCache(user.id);

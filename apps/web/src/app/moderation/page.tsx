@@ -65,21 +65,35 @@ export default async function ModerationPage() {
     );
   }
 
+  const isSuperAdmin = ['superadmin', 'super_admin'].includes(auth.role);
+
+  let queueQuery = supabase
+    .from('moderation_cases')
+    .select('priority', { count: 'exact' })
+    .eq('status', 'queued');
+
+  let casesQuery = supabase
+    .from('moderation_cases')
+    .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
+    .in('status', ['queued', 'assigned']);
+
+  let recentQuery = supabase
+    .from('moderation_cases')
+    .select('id, target_type, priority, status, is_csam_redacted, created_at');
+
+  if (!isSuperAdmin) {
+    queueQuery = queueQuery.eq('is_csam_redacted', false);
+    casesQuery = casesQuery.eq('is_csam_redacted', false);
+    recentQuery = recentQuery.eq('is_csam_redacted', false);
+  }
+
   const [queueResult, casesResult, recentResult] = await Promise.all([
-    supabase
-      .from('moderation_cases')
-      .select('priority', { count: 'exact' })
-      .eq('status', 'queued'),
-    supabase
-      .from('moderation_cases')
-      .select('id, target_type, target_id, signals, ai_recommendation, priority, status, source, is_csam_redacted, created_at, reports(reason, details)')
-      .in('status', ['queued', 'assigned'])
+    queueQuery,
+    casesQuery
       .order('priority', { ascending: true })
       .order('created_at', { ascending: true })
       .limit(1),
-    supabase
-      .from('moderation_cases')
-      .select('id, target_type, priority, status, created_at')
+    recentQuery
       .order('created_at', { ascending: false })
       .limit(5),
   ]);

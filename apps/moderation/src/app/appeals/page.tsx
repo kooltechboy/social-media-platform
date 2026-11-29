@@ -27,6 +27,7 @@ interface AppealCase {
   decided_action: string | null;
   decided_by: string | null;
   decision_rationale: string | null;
+  is_csam_redacted?: boolean | null;
 }
 
 export default async function AppealsPage() {
@@ -39,13 +40,14 @@ export default async function AppealsPage() {
   const { data, error } = await supabase
     .from('moderation_cases')
     .select(
-      'id, target_type, target_id, priority, status, ai_recommendation, created_at, updated_at, decided_action, decided_by, decision_rationale',
+      'id, target_type, target_id, priority, status, ai_recommendation, created_at, updated_at, decided_action, decided_by, decision_rationale, is_csam_redacted',
     )
+    .eq('is_csam_redacted', false)
     .eq('status', 'appealed')
     .order('created_at', { ascending: false })
     .limit(100);
 
-  const appeals = (data ?? []) as AppealCase[];
+  const appeals = ((data ?? []) as AppealCase[]).filter((a) => !a.is_csam_redacted);
 
   function formatDate(iso: string): string {
     const d = new Date(iso);

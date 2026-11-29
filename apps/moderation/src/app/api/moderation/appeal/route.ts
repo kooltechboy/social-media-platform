@@ -4,6 +4,7 @@ import { createModerationSupabaseClient, createAnonSupabaseClient } from '../../
 import {
   applyTargetModerationDecision,
   recordAppealOutcomeNotification,
+  resolveTargetOwnerId,
 } from '../../../../lib/moderation-effects';
 
 export async function POST(req: NextRequest) {
@@ -33,11 +34,15 @@ export async function POST(req: NextRequest) {
   }
 
   // Verify active moderator/admin role (reject account === null or inactive accounts)
-  const { data: account } = await serviceClient
+  const { data: account, error: accountErr } = await serviceClient
     .from('accounts')
     .select('role, status')
     .or(`profile_id.eq.${user.id},id.eq.${user.id}`)
     .maybeSingle();
+
+  if (accountErr) {
+    return NextResponse.json({ error: accountErr.message || 'Account lookup failed.' }, { status: 500 });
+  }
 
   if (
     !account ||
@@ -51,11 +56,15 @@ export async function POST(req: NextRequest) {
   const rationale = typeof body.rationale === 'string' ? body.rationale.slice(0, 500) : null;
 
   // 1. Fetch the case details
-  const { data: caseRow } = await serviceClient
+  const { data: caseRow, error: caseFetchErr } = await serviceClient
     .from('moderation_cases')
     .select('id, target_type, target_id, appeal_status, appellant_id, is_csam_redacted, status')
     .eq('id', body.caseId)
     .maybeSingle();
+
+  if (caseFetchErr) {
+    return NextResponse.json({ error: caseFetchErr.message || 'Failed to load case.' }, { status: 500 });
+  }
 
   if (!caseRow) {
     return NextResponse.json({ error: 'Case not found.' }, { status: 404 });
@@ -69,17 +78,46 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 2. Enforce two-person appeal rule via most recent prior moderation_actions row + AppealPolicy
-  const { data: latestAction } = await serviceClient
+  // 2. Enforce two-person appeal rule across ALL prior moderation_actions + block self-adjudication
+  const targetOwnerId = await resolveTargetOwnerId(
+    serviceClient,
+    caseRow.target_type,
+    caseRow.target_id,
+    caseRow.appellant_id
+  );
+  if (
+    (caseRow.appellant_id && caseRow.appellant_id === user.id) ||
+    (targetOwnerId && targetOwnerId === user.id)
+  ) {
+    return NextResponse.json(
+      { error: 'Forbidden. Staff cannot adjudicate appeals on their own content or appeals.' },
+      { status: 403 }
+    );
+  }
+
+  const { data: priorActions, error: priorActionsErr } = await serviceClient
     .from('moderation_actions')
     .select('moderator_id')
     .eq('case_id', body.caseId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order('created_at', { ascending: false });
 
-  const originalModeratorId = latestAction?.moderator_id ?? null;
-  if (originalModeratorId && user.id === originalModeratorId) {
+  if (priorActionsErr) {
+    return NextResponse.json(
+      { error: priorActionsErr.message || 'Failed to inspect moderation history.' },
+      { status: 500 }
+    );
+  }
+
+  const priorModeratorIds: string[] = Array.from(
+    new Set(
+      (priorActions ?? [])
+        .map((row: any) => row?.moderator_id)
+        .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const originalModeratorId = priorModeratorIds[0] ?? null;
+
+  if (priorModeratorIds.includes(user.id)) {
     return NextResponse.json(
       { error: 'Forbidden. Appeal must be adjudicated by an independent moderator.' },
       { status: 403 }
@@ -91,8 +129,9 @@ export async function POST(req: NextRequest) {
   const appealRecord: AppealRecord = {
     id: caseRow.id,
     caseId: caseRow.id,
-    appellantId: caseRow.appellant_id || '',
+    appellantId: caseRow.appellant_id || targetOwnerId || '',
     originalModeratorId,
+    priorModeratorIds,
     reviewModeratorId: null,
     state: appealState,
     isCsamRedacted: Boolean(caseRow.is_csam_redacted),
@@ -127,19 +166,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 3. Update the appeal record on the case
-  await serviceClient
-    .from('moderation_cases')
-    .update({
-      appeal_status: resolvedAppeal.state,
-      appeal_rationale: rationale,
-      appeal_decided_by: user.id,
-      appeal_decided_at: new Date().toISOString(),
-      status: 'decided',
-    })
-    .eq('id', body.caseId);
-
-  // 4. Side-effects: If overturned, restore content visibility across target types
+  // 3. Side-effects FIRST: If overturned, restore content visibility BEFORE mutating case appeal state
   if (resolvedAppeal.state === 'overturned') {
     const restore = await applyTargetModerationDecision({
       supabase: serviceClient,
@@ -160,7 +187,23 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  await recordAppealOutcomeNotification({
+  // 4. Update the appeal record on the case
+  const { error: caseUpdateErr } = await serviceClient
+    .from('moderation_cases')
+    .update({
+      appeal_status: resolvedAppeal.state,
+      appeal_rationale: rationale,
+      appeal_decided_by: user.id,
+      appeal_decided_at: new Date().toISOString(),
+      status: 'decided',
+    })
+    .eq('id', body.caseId);
+
+  if (caseUpdateErr) {
+    return NextResponse.json({ error: caseUpdateErr.message }, { status: 500 });
+  }
+
+  const notifRes = await recordAppealOutcomeNotification({
     supabase: serviceClient,
     actorId: user.id,
     caseId: body.caseId,
@@ -170,6 +213,9 @@ export async function POST(req: NextRequest) {
     decision: resolvedAppeal.state as 'upheld' | 'overturned',
     rationale,
   });
+  if (!notifRes.ok) {
+    return NextResponse.json({ error: notifRes.error || 'Failed to notify appellant.' }, { status: 500 });
+  }
 
   // 5. Audit log entry (using canonical 00006 columns)
   const { error: auditErr } = await serviceClient.from('audit_logs').insert({
@@ -181,6 +227,7 @@ export async function POST(req: NextRequest) {
       decision: resolvedAppeal.state,
       rationale,
       original_moderator_id: originalModeratorId,
+      prior_moderator_ids: priorModeratorIds,
     },
   });
   if (auditErr) {

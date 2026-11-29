@@ -217,8 +217,9 @@ export async function sendMessageAction(
   const finalBody = audioUrl ? (body || '[Voice Note]') : (body || `[${messageKind.toUpperCase()}]`);
 
   // 3b. Voice Note Media Screening & Offloading: Screen base64 audio bytes BEFORE uploading to Supabase Storage
-  if (metadata.audio_url && metadata.audio_url.startsWith('data:')) {
-    const match = metadata.audio_url.match(/^data:(audio\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (metadata.audio_url && /^\s*data:/i.test(metadata.audio_url)) {
+    const trimmedAudioUrl = metadata.audio_url.trim();
+    const match = trimmedAudioUrl.match(/^\s*data:(audio\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
     if (!match) {
       return { error: 'Invalid voice note audio format.' };
     }
@@ -239,7 +240,7 @@ export async function sendMessageAction(
           : mimeType.includes('webm')
             ? 'webm'
             : 'mp3';
-    const storagePath = `voice-notes/${user.id}/${conversationId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const storagePath = `${user.id}/voice-notes/${conversationId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
 
     const audioOutcome = await screenPublishAudioBytes({
       userId: user.id,
@@ -256,25 +257,26 @@ export async function sendMessageAction(
       return { error: 'Voice note attachment could not be verified for safety.' };
     }
 
-    try {
-      if (typeof supabase.storage?.from === 'function') {
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('post-media')
-          .upload(storagePath, buffer, {
-            contentType: mimeType,
-            upsert: true,
-          });
-
-        if (!uploadError && uploadData) {
-          const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(storagePath);
-          if (pubData?.publicUrl) {
-            metadata.audio_url = pubData.publicUrl;
-          }
-        }
-      }
-    } catch {
-      // Graceful fallback: audio passed SafetyPipelineOrchestrator scan
+    if (typeof supabase.storage?.from !== 'function') {
+      return { error: 'Voice note storage service is unavailable.' };
     }
+
+    const { data: uploadData, error: uploadError } = await supabase.storage
+      .from('post-media')
+      .upload(storagePath, buffer, {
+        contentType: mimeType,
+        upsert: true,
+      });
+
+    if (uploadError || !uploadData) {
+      return { error: 'Failed to store verified voice note attachment. Please try again.' };
+    }
+
+    const { data: pubData } = supabase.storage.from('post-media').getPublicUrl(storagePath);
+    if (!pubData?.publicUrl) {
+      return { error: 'Failed to resolve public URL for verified voice note attachment.' };
+    }
+    metadata.audio_url = pubData.publicUrl;
   }
 
   // 4. Authoritative Message Insert with graceful fallback
@@ -640,17 +642,54 @@ export async function editMessageAction(
     return { success: false, error: `Messages can only be edited within ${MAX_EDIT_TIME_WINDOW_MINUTES} minutes.` };
   }
 
+  const trimmedEditBody = newBody.trim();
+  const screenedEdit = await screenPublishText({
+    userId: user.id,
+    surface: 'message',
+    text: trimmedEditBody,
+  });
+  if (screenedEdit.decision === 'restrict' || screenedEdit.csamDetected) {
+    return { success: false, error: 'Edited message violates Tukubi Safety Policies and cannot be saved.' };
+  }
+  let queueEditReviewOutcome: MediaScanOutcome | null = null;
+  if (screenedEdit.decision === 'review') {
+    const s = screenedEdit.outcome.signals;
+    if ((s.maliciousUrl ?? 0) >= 0.85 || (s.fraud ?? 0) >= 0.8 || (s.toxicity ?? 0) >= 0.85) {
+      await queueAutomatedReviewCase({
+        targetType: 'profile',
+        targetId: user.id,
+        actorId: user.id,
+        outcome: screenedEdit.outcome,
+      });
+      return {
+        success: false,
+        error: 'Edited message blocked by Tukubi Safety Policies due to suspected scam, phishing, or harmful content.',
+      };
+    }
+    queueEditReviewOutcome = screenedEdit.outcome;
+  }
+
   const { error } = await supabase
     .from('messages')
     .update({
-      body: newBody.trim(),
+      body: trimmedEditBody,
       edited_at: new Date().toISOString(),
     })
     .eq('id', messageId)
     .eq('sender_id', user.id);
 
   if (error) return { success: false, error: error.message };
-  revalidatePath('/messages');
+
+  if (queueEditReviewOutcome) {
+    await queueAutomatedReviewCase({
+      targetType: 'message',
+      targetId: messageId,
+      actorId: user.id,
+      outcome: queueEditReviewOutcome,
+    });
+  }
+
+  safeRevalidatePath('/messages');
   return { success: true, error: null };
 }
 

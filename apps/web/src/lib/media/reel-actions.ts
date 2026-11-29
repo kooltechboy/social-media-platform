@@ -3,6 +3,15 @@
 import { revalidatePath } from 'next/cache';
 import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
 import { isBannedTesterAccount } from '../auth/banned-testers';
+import { queueAutomatedReviewCase, screenPublishText } from '../moderation/publish-safety';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // Graceful no-op outside active Next.js request store
+  }
+}
 
 export interface ReelActionResult {
   success: boolean;
@@ -80,6 +89,16 @@ export async function postReelCommentAction(reelId: string, content: string): Pr
   if (!text) return { success: false, error: 'Comment cannot be empty.' };
   if (text.length > 500) return { success: false, error: 'Comment must be 500 characters or fewer.' };
 
+  const screened = await screenPublishText({
+    userId: user.id,
+    surface: 'comment',
+    text,
+  });
+  if (screened.decision === 'restrict' || screened.csamDetected) {
+    return { success: false, error: 'This comment violates Tukubi Safety Policies and cannot be published.' };
+  }
+  const holdForReview = screened.decision === 'review';
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database unavailable.' };
 
@@ -89,6 +108,7 @@ export async function postReelCommentAction(reelId: string, content: string): Pr
       video_id: reelId,
       author_id: user.id,
       content: text,
+      ...(holdForReview ? { is_hidden: true } : {}),
     })
     .select('id, content, created_at, profiles:profiles!comments_author_id_fkey(display_name, username, avatar_url)')
     .single();
@@ -96,6 +116,15 @@ export async function postReelCommentAction(reelId: string, content: string): Pr
   if (error) {
     console.error('[postReelCommentAction] DB error:', error);
     return { success: false, error: error.message };
+  }
+
+  if (holdForReview && comment?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'comment',
+      targetId: comment.id,
+      actorId: user.id,
+      outcome: screened.outcome,
+    });
   }
 
   // Sync real video comments_count
@@ -122,7 +151,7 @@ export async function postReelCommentAction(reelId: string, content: string): Pr
     created_at: comment.created_at,
   };
 
-  revalidatePath('/reels');
+  safeRevalidatePath('/reels');
   return { success: true, data: commentData };
 }
 
@@ -134,6 +163,7 @@ export async function fetchReelCommentsAction(reelId: string) {
     .from('comments')
     .select('id, content, created_at, author_id, profiles:profiles!comments_author_id_fkey(display_name, username, avatar_url)')
     .eq('video_id', reelId)
+    .eq('is_hidden', false)
     .order('created_at', { ascending: true })
     .limit(50);
 
@@ -216,6 +246,16 @@ export async function publishReelAction(formData: FormData): Promise<ReelActionR
   if (!title) return { success: false, error: 'Please add a caption for your reel.' };
   if (!storagePath) return { success: false, error: 'Video media file is required to publish a reel.' };
 
+  const screened = await screenPublishText({
+    userId: user.id,
+    surface: 'video',
+    text: title,
+  });
+  if (screened.decision === 'restrict' || screened.csamDetected) {
+    return { success: false, error: 'This Reel violates Tukubi Safety Policies and cannot be published.' };
+  }
+  const holdReelForReview = screened.decision === 'review';
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database unavailable.' };
 
@@ -238,6 +278,7 @@ export async function publishReelAction(formData: FormData): Promise<ReelActionR
       country_id: countryId || null,
       location_tag: locationTag || null,
       aspect_ratio: '9:16',
+      moderation_status: holdReelForReview ? 'flagged' : 'approved',
       view_count: 0,
       likes_count: 0,
       comments_count: 0,
@@ -246,6 +287,15 @@ export async function publishReelAction(formData: FormData): Promise<ReelActionR
     .single();
 
   if (error) return { success: false, error: error.message };
+
+  if (holdReelForReview && videoData?.id) {
+    await queueAutomatedReviewCase({
+      targetType: 'video',
+      targetId: videoData.id,
+      actorId: user.id,
+      outcome: screened.outcome,
+    });
+  }
 
   // Record sound usage if a registered sound was attached
   if (soundId) {
@@ -277,14 +327,15 @@ export async function publishReelAction(formData: FormData): Promise<ReelActionR
       media_urls: [storagePath],
       cultural_tags: ['reel', 'caribbean_creators'],
       country_id: countryId,
+      ...(holdReelForReview ? { is_hidden: true } : {}),
     });
   } catch (postSyncErr) {
     console.warn('[publishReelAction] Companion post creation warning:', postSyncErr);
   }
 
-  revalidatePath('/reels');
-  revalidatePath('/creator-studio/videos');
-  revalidatePath('/');
+  safeRevalidatePath('/reels');
+  safeRevalidatePath('/creator-studio/videos');
+  safeRevalidatePath('/');
   return { success: true, data: videoData };
 }
 
@@ -356,6 +407,7 @@ export async function fetchMoreReelsAction(params: {
     .select('id, title, storage_path, duration_seconds, view_count, likes_count, comments_count, audio_track, sound_id, location_tag, country_id, captions, created_at, profiles(id, display_name, username, avatar_url)')
     .eq('video_kind', 'reel')
     .eq('visibility', 'public')
+    .eq('moderation_status', 'approved')
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(limit);

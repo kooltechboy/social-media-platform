@@ -7,6 +7,7 @@ import {
   applyTargetModerationDecision,
   auditEntityTypeForTarget,
   recordAppealOutcomeNotification,
+  resolveTargetOwnerId,
 } from './case-effects';
 
 export type ModerationAction = 'remove' | 'restrict' | 'allow' | 'escalate';
@@ -42,12 +43,16 @@ export async function submitModerationActionAction(
   const supabase = await createServiceSupabaseClient();
   if (!supabase) return { error: 'Service unavailable.', success: null };
 
-  // Fetch case details before recording action
-  const { data: caseRow } = await supabase
+  // 1. Fetch case details before side-effects or recording action
+  const { data: caseRow, error: caseFetchErr } = await supabase
     .from('moderation_cases')
     .select('id, target_type, target_id, report_id, is_csam_redacted')
     .eq('id', caseId)
     .maybeSingle();
+
+  if (caseFetchErr) {
+    return { error: caseFetchErr.message || 'Failed to load case.', success: null };
+  }
 
   if (!caseRow) {
     return { error: 'Moderation case not found.', success: null };
@@ -60,21 +65,7 @@ export async function submitModerationActionAction(
     };
   }
 
-  const { error: actionErr } = await supabase.from('moderation_actions').insert({
-    case_id: caseId,
-    moderator_id: user.id,
-    action,
-    rationale,
-  });
-
-  if (actionErr) return { error: actionErr.message, success: null };
-
-  const newStatus = action === 'escalate' ? 'escalated' : 'decided';
-  await supabase
-    .from('moderation_cases')
-    .update({ status: newStatus, decided_at: new Date().toISOString() })
-    .eq('id', caseId);
-
+  // 2. Apply target side-effects & legal-hold checks BEFORE mutating case/action state
   const effect = await applyTargetModerationDecision({
     supabase,
     actorId: user.id,
@@ -91,6 +82,28 @@ export async function submitModerationActionAction(
     return { error: effect.error || 'Failed to apply moderation side-effect.', success: null };
   }
 
+  // 3. Record moderation action
+  const { error: actionErr } = await supabase.from('moderation_actions').insert({
+    case_id: caseId,
+    moderator_id: user.id,
+    action,
+    rationale,
+  });
+
+  if (actionErr) return { error: actionErr.message, success: null };
+
+  // 4. Advance moderation case status
+  const newStatus = action === 'escalate' ? 'escalated' : 'decided';
+  const { error: caseUpdateErr } = await supabase
+    .from('moderation_cases')
+    .update({ status: newStatus, decided_at: new Date().toISOString() })
+    .eq('id', caseId);
+
+  if (caseUpdateErr) {
+    return { error: caseUpdateErr.message, success: null };
+  }
+
+  // 5. Append audit log
   const { error: auditErr } = await supabase.from('audit_logs').insert({
     actor_id: user.id,
     action: `moderation_${action}`,
@@ -126,12 +139,13 @@ export async function resolveAppealAction(
   const supabase = await createServiceSupabaseClient();
   if (!supabase) return { error: 'Service unavailable.', success: null };
 
-  const { data: caseRow } = await supabase
+  const { data: caseRow, error: caseFetchErr } = await supabase
     .from('moderation_cases')
     .select('id, target_type, target_id, appeal_status, appellant_id, is_csam_redacted')
     .eq('id', caseId)
     .maybeSingle();
 
+  if (caseFetchErr) return { error: caseFetchErr.message || 'Failed to load case.', success: null };
   if (!caseRow) return { error: 'Case not found.', success: null };
 
   if (caseRow.is_csam_redacted) {
@@ -141,18 +155,47 @@ export async function resolveAppealAction(
     };
   }
 
-  const { data: latestAction } = await supabase
+  const targetOwnerId = await resolveTargetOwnerId(
+    supabase,
+    caseRow.target_type,
+    caseRow.target_id,
+    caseRow.appellant_id
+  );
+  if (
+    (caseRow.appellant_id && caseRow.appellant_id === user.id) ||
+    (targetOwnerId && targetOwnerId === user.id)
+  ) {
+    return {
+      error: 'Forbidden: staff cannot adjudicate appeals on their own content or appeals.',
+      success: null,
+    };
+  }
+
+  const { data: priorActions, error: priorActionsErr } = await supabase
     .from('moderation_actions')
     .select('moderator_id')
     .eq('case_id', caseId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order('created_at', { ascending: false });
 
-  const originalModeratorId = latestAction?.moderator_id ?? null;
-  if (originalModeratorId && user.id === originalModeratorId) {
+  if (priorActionsErr) {
     return {
-      error: 'Two-person rule violation: original moderator cannot adjudicate this appeal.',
+      error: priorActionsErr.message || 'Failed to inspect moderation history.',
+      success: null,
+    };
+  }
+
+  const priorModeratorIds: string[] = Array.from(
+    new Set(
+      (priorActions ?? [])
+        .map((row: any) => row?.moderator_id)
+        .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const originalModeratorId = priorModeratorIds[0] ?? null;
+
+  if (priorModeratorIds.includes(user.id)) {
+    return {
+      error: 'Two-person rule violation: prior moderator cannot adjudicate this appeal.',
       success: null,
     };
   }
@@ -162,8 +205,9 @@ export async function resolveAppealAction(
   const appealRecord: AppealRecord = {
     id: caseRow.id,
     caseId: caseRow.id,
-    appellantId: caseRow.appellant_id || '',
+    appellantId: caseRow.appellant_id || targetOwnerId || '',
     originalModeratorId,
+    priorModeratorIds,
     reviewModeratorId: null,
     state: appealState,
     isCsamRedacted: Boolean(caseRow.is_csam_redacted),
@@ -189,18 +233,7 @@ export async function resolveAppealAction(
     return { error: err instanceof Error ? err.message : 'Appeal resolution failed.', success: null };
   }
 
-  const nowIso = new Date().toISOString();
-  await supabase
-    .from('moderation_cases')
-    .update({
-      appeal_status: resolvedAppeal.state,
-      appeal_rationale: rationale,
-      appeal_decided_by: user.id,
-      appeal_decided_at: nowIso,
-      status: 'decided',
-    })
-    .eq('id', caseId);
-
+  // Execute restoration side-effect BEFORE mutating case appeal status
   if (resolvedAppeal.state === 'overturned') {
     const restore = await applyTargetModerationDecision({
       supabase,
@@ -218,7 +251,23 @@ export async function resolveAppealAction(
     }
   }
 
-  await recordAppealOutcomeNotification({
+  const nowIso = new Date().toISOString();
+  const { error: caseUpdateErr } = await supabase
+    .from('moderation_cases')
+    .update({
+      appeal_status: resolvedAppeal.state,
+      appeal_rationale: rationale,
+      appeal_decided_by: user.id,
+      appeal_decided_at: nowIso,
+      status: 'decided',
+    })
+    .eq('id', caseId);
+
+  if (caseUpdateErr) {
+    return { error: caseUpdateErr.message, success: null };
+  }
+
+  const notifRes = await recordAppealOutcomeNotification({
     supabase,
     actorId: user.id,
     caseId,
@@ -229,6 +278,10 @@ export async function resolveAppealAction(
     rationale,
   });
 
+  if (!notifRes.ok) {
+    return { error: notifRes.error || 'Failed to notify appellant.', success: null };
+  }
+
   const { error: auditErr } = await supabase.from('audit_logs').insert({
     actor_id: user.id,
     action: `appeal_${resolvedAppeal.state}`,
@@ -238,6 +291,7 @@ export async function resolveAppealAction(
       decision: resolvedAppeal.state,
       rationale,
       original_moderator_id: originalModeratorId,
+      prior_moderator_ids: priorModeratorIds,
     },
   });
 

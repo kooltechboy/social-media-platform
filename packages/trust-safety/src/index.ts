@@ -8,3 +8,4 @@ export * from './adapters/thorn-safer';
 export * from './adapters/hive-moderation';
 export * from './adapters/openrouter-safety';
 export * from './orchestrator';
+export * from './case-effects';
