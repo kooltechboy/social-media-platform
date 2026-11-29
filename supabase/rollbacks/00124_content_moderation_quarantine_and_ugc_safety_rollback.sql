@@ -4,7 +4,7 @@
 -- STATUTORY PRESERVATION MANDATE (18 U.S.C. § 2258A):
 --   This rollback MUST NEVER drop public.csam_incident_reports or purge
 --   media_assets / storage objects subject to an active 90-day legal hold
---   (legal_hold_until > now()).
+--   (legal_hold_until > now()) or active quarantine.
 -- =============================================================================
 
 BEGIN;
@@ -111,6 +111,7 @@ ALTER TABLE public.profiles
     DROP COLUMN IF EXISTS ugc_terms_accepted_at;
 
 -- 5. Revert moderation_cases and reports constraints/indexes
+--    Preserve moderation_cases.is_csam_redacted while active CSAM holds or redacted cases exist.
 DROP INDEX IF EXISTS idx_moderation_cases_active_target;
 
 ALTER TABLE public.moderation_cases
@@ -136,8 +137,20 @@ END $$;
 ALTER TABLE public.moderation_cases
     DROP COLUMN IF EXISTS appeal_submitted_at,
     DROP COLUMN IF EXISTS appellant_id,
-    DROP COLUMN IF EXISTS is_csam_redacted,
     DROP COLUMN IF EXISTS source;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.csam_incident_reports WHERE legal_hold_until > now()
+    ) AND NOT EXISTS (
+        SELECT 1 FROM public.moderation_cases WHERE is_csam_redacted = true
+    ) THEN
+        ALTER TABLE public.moderation_cases DROP COLUMN IF EXISTS is_csam_redacted;
+    ELSE
+        RAISE NOTICE 'Active CSAM holds or redacted cases exist; preserving moderation_cases.is_csam_redacted.';
+    END IF;
+END $$;
 
 DROP INDEX IF EXISTS idx_reports_unique_open_per_user;
 
@@ -182,33 +195,48 @@ BEGIN
     RAISE NOTICE 'Preserving public.csam_incident_reports (% active statutory 90-day legal-hold records). Never dropped by rollback.', v_active_holds;
 END $$;
 
--- 9. Revert media_assets trigger & owner RLS (preserve legal-hold columns if active holds exist)
-DROP TRIGGER IF EXISTS trg_enforce_media_asset_immutable_safety_fields ON public.media_assets;
-DROP FUNCTION IF EXISTS public.enforce_media_asset_immutable_safety_fields();
-
-DROP POLICY IF EXISTS media_assets_owner_insert ON public.media_assets;
-CREATE POLICY media_assets_owner_insert ON public.media_assets
-    FOR INSERT
-    WITH CHECK (auth.uid() = owner_id);
-
-DROP POLICY IF EXISTS media_assets_owner_update ON public.media_assets;
-CREATE POLICY media_assets_owner_update ON public.media_assets
-    FOR UPDATE
-    USING (auth.uid() = owner_id)
-    WITH CHECK (auth.uid() = owner_id);
-
-DROP POLICY IF EXISTS media_assets_owner_delete ON public.media_assets;
-CREATE POLICY media_assets_owner_delete ON public.media_assets
-    FOR DELETE
-    USING (auth.uid() = owner_id);
-
+-- 9. Guarded media_assets rollback:
+--    When ANY quarantined or active legal-hold media_asset (or active CSAM hold) exists,
+--    DO NOT drop trg_enforce_media_asset_immutable_safety_fields, DO NOT restore permissive
+--    owner UPDATE/DELETE policies, and DO NOT drop media_assets quarantine/legal-hold columns.
 DO $$
+DECLARE
+    v_has_locked_media BOOLEAN := false;
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM public.media_assets WHERE legal_hold_until IS NOT NULL AND legal_hold_until > now()
-    ) AND NOT EXISTS (
-        SELECT 1 FROM public.csam_incident_reports WHERE legal_hold_until > now()
-    ) THEN
+    SELECT (
+        EXISTS (
+            SELECT 1 FROM public.media_assets
+            WHERE stage = 'quarantined'
+               OR (legal_hold_until IS NOT NULL AND legal_hold_until > now())
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.csam_incident_reports
+            WHERE legal_hold_until > now()
+        )
+    ) INTO v_has_locked_media;
+
+    IF v_has_locked_media THEN
+        RAISE NOTICE 'Quarantined or active statutory legal-hold media_assets exist; preserving trg_enforce_media_asset_immutable_safety_fields, tightened owner RLS, and legal-hold columns.';
+    ELSE
+        DROP TRIGGER IF EXISTS trg_enforce_media_asset_immutable_safety_fields ON public.media_assets;
+        DROP FUNCTION IF EXISTS public.enforce_media_asset_immutable_safety_fields();
+
+        DROP POLICY IF EXISTS media_assets_owner_insert ON public.media_assets;
+        CREATE POLICY media_assets_owner_insert ON public.media_assets
+            FOR INSERT
+            WITH CHECK (auth.uid() = owner_id);
+
+        DROP POLICY IF EXISTS media_assets_owner_update ON public.media_assets;
+        CREATE POLICY media_assets_owner_update ON public.media_assets
+            FOR UPDATE
+            USING (auth.uid() = owner_id)
+            WITH CHECK (auth.uid() = owner_id);
+
+        DROP POLICY IF EXISTS media_assets_owner_delete ON public.media_assets;
+        CREATE POLICY media_assets_owner_delete ON public.media_assets
+            FOR DELETE
+            USING (auth.uid() = owner_id);
+
         DROP INDEX IF EXISTS idx_media_assets_legal_hold;
         DROP INDEX IF EXISTS idx_media_assets_sha256;
         ALTER TABLE public.media_assets
@@ -220,8 +248,6 @@ BEGIN
             DROP COLUMN IF EXISTS public_url,
             DROP COLUMN IF EXISTS promoted_storage_path,
             DROP COLUMN IF EXISTS target_bucket;
-    ELSE
-        RAISE NOTICE 'Active statutory legal-hold records exist; preserving media_assets quarantine/legal-hold columns.';
     END IF;
 END $$;
 

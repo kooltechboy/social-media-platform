@@ -10,15 +10,18 @@
 --   2. Extends public.media_assets with quarantine/scan/legal-hold columns, hardens
 --      owner RLS, and adds BEFORE UPDATE OR DELETE immutability trigger.
 --   3. Creates public.blocked_media_hashes (service_role only) and
---      public.csam_incident_reports (service_role + active superadmin only).
---   4. Expands public.reports target_type CHECK & adds duplicate open-report index.
+--      public.csam_incident_reports (service_role + active superadmin only, with
+--      forensic/legal-hold immutability trigger).
+--   4. Deduplicates open reports safely, expands public.reports target_type CHECK,
+--      and adds duplicate open-report unique partial index.
 --   5. Expands public.moderation_cases with source, is_csam_redacted, appeal tracking,
 --      and 'appealed' status.
 --   6. Tracks UGC Community Guidelines acceptance on public.profiles.
 --   7. Enforces is_hidden = false & bi-directional blocks in posts & comments SELECT RLS,
---      plus BEFORE UPDATE immutability triggers on posts.is_hidden & comments.is_hidden.
---   8. Creates SECURITY DEFINER RPC public.submit_content_report with priority mapping,
---      moderation_cases escalation, and 3/5-report crowd-safety auto-shield.
+--      plus SECURITY INVOKER BEFORE UPDATE immutability triggers on posts.is_hidden &
+--      comments.is_hidden.
+--   8. Creates SECURITY DEFINER RPC public.submit_content_report with advisory lock,
+--      priority mapping, moderation_cases escalation, and 3/5-report crowd-safety auto-shield.
 -- =============================================================================
 
 BEGIN;
@@ -39,6 +42,7 @@ VALUES (
         'image/webp',
         'image/gif',
         'image/avif',
+        'image/heic',
         'video/mp4',
         'video/webm',
         'video/quicktime',
@@ -90,6 +94,11 @@ CREATE POLICY media_assets_owner_insert ON public.media_assets
         AND legal_hold_until IS NULL
         AND promoted_storage_path IS NULL
         AND public_url IS NULL
+        AND quarantine_reason IS NULL
+        AND scanned_at IS NULL
+        AND safety_signals = '{}'::jsonb
+        AND sha256_hex IS NULL
+        AND perceptual_hash IS NULL
     );
 
 DROP POLICY IF EXISTS media_assets_owner_update ON public.media_assets;
@@ -120,16 +129,22 @@ CREATE POLICY media_assets_owner_delete ON public.media_assets
 CREATE OR REPLACE FUNCTION public.enforce_media_asset_immutable_safety_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+    v_is_privileged BOOLEAN;
 BEGIN
+    v_is_privileged := current_user IN ('postgres', 'supabase_admin')
+        OR current_setting('role', true) = 'service_role'
+        OR auth.role() = 'service_role';
+
     IF TG_OP = 'DELETE' THEN
         IF OLD.legal_hold_until IS NOT NULL AND OLD.legal_hold_until > now() THEN
             RAISE EXCEPTION 'Cannot delete media_asset % while statutory legal hold is active until %', OLD.id, OLD.legal_hold_until;
         END IF;
 
-        IF current_setting('role', true) = 'service_role' OR auth.role() = 'service_role' THEN
+        IF v_is_privileged THEN
             RETURN OLD;
         END IF;
 
@@ -140,7 +155,7 @@ BEGIN
         RETURN OLD;
     END IF;
 
-    IF current_setting('role', true) = 'service_role' OR auth.role() = 'service_role' THEN
+    IF v_is_privileged THEN
         RETURN NEW;
     END IF;
 
@@ -154,8 +169,11 @@ BEGIN
        OR NEW.legal_hold_until IS DISTINCT FROM OLD.legal_hold_until
        OR NEW.promoted_storage_path IS DISTINCT FROM OLD.promoted_storage_path
        OR NEW.public_url IS DISTINCT FROM OLD.public_url
+       OR NEW.sha256_hex IS DISTINCT FROM OLD.sha256_hex
+       OR NEW.perceptual_hash IS DISTINCT FROM OLD.perceptual_hash
+       OR NEW.target_bucket IS DISTINCT FROM OLD.target_bucket
     THEN
-        RAISE EXCEPTION 'Only service_role may modify media_asset safety, promotion, or legal-hold fields';
+        RAISE EXCEPTION 'Only service_role may modify media_asset safety, hash, promotion, or legal-hold fields';
     END IF;
 
     RETURN NEW;
@@ -180,7 +198,9 @@ CREATE TABLE IF NOT EXISTS public.blocked_media_hashes (
     source VARCHAR(60) NOT NULL,
     notes TEXT,
     created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT blocked_media_hashes_hash_present_check
+        CHECK (sha256_hex IS NOT NULL OR perceptual_hash IS NOT NULL)
 );
 
 CREATE INDEX IF NOT EXISTS idx_blocked_media_hashes_perceptual
@@ -198,7 +218,7 @@ CREATE TABLE IF NOT EXISTS public.csam_incident_reports (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     media_asset_id UUID REFERENCES public.media_assets(id) ON DELETE RESTRICT,
     moderation_case_id UUID REFERENCES public.moderation_cases(id) ON DELETE SET NULL,
-    subject_profile_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL NOT NULL,
+    subject_profile_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     quarantine_bucket VARCHAR(40) NOT NULL DEFAULT 'media-quarantine',
     quarantine_path TEXT NOT NULL,
     sha256_hex VARCHAR(64) NOT NULL,
@@ -220,7 +240,8 @@ CREATE INDEX IF NOT EXISTS idx_csam_incident_reports_status_hold
     ON public.csam_incident_reports(ncmec_status, legal_hold_until);
 
 CREATE INDEX IF NOT EXISTS idx_csam_incident_reports_subject
-    ON public.csam_incident_reports(subject_profile_id);
+    ON public.csam_incident_reports(subject_profile_id)
+    WHERE subject_profile_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_csam_incident_reports_case
     ON public.csam_incident_reports(moderation_case_id)
@@ -267,6 +288,57 @@ CREATE POLICY "Superadmins update csam incident reports"
         )
     );
 
+CREATE OR REPLACE FUNCTION public.enforce_csam_incident_report_immutability()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_is_privileged BOOLEAN;
+BEGIN
+    v_is_privileged := current_user IN ('postgres', 'supabase_admin')
+        OR current_setting('role', true) = 'service_role'
+        OR auth.role() = 'service_role';
+
+    IF v_is_privileged THEN
+        RETURN NEW;
+    END IF;
+
+    -- Superadmin client updates may only advance NCMEC workflow fields
+    -- (ncmec_status, ncmec_report_id, submitted_by, submitted_at)
+    -- and may never shorten statutory legal_hold_until or alter forensic fields.
+    IF NEW.legal_hold_until IS NULL OR NEW.legal_hold_until < OLD.legal_hold_until THEN
+        RAISE EXCEPTION 'Cannot shorten or clear statutory legal_hold_until on csam_incident_reports';
+    END IF;
+
+    IF NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.media_asset_id IS DISTINCT FROM OLD.media_asset_id
+       OR NEW.moderation_case_id IS DISTINCT FROM OLD.moderation_case_id
+       OR NEW.subject_profile_id IS DISTINCT FROM OLD.subject_profile_id
+       OR NEW.quarantine_bucket IS DISTINCT FROM OLD.quarantine_bucket
+       OR NEW.quarantine_path IS DISTINCT FROM OLD.quarantine_path
+       OR NEW.sha256_hex IS DISTINCT FROM OLD.sha256_hex
+       OR NEW.perceptual_hash IS DISTINCT FROM OLD.perceptual_hash
+       OR NEW.detector_provider IS DISTINCT FROM OLD.detector_provider
+       OR NEW.detector_reference_id IS DISTINCT FROM OLD.detector_reference_id
+       OR NEW.confidence_score IS DISTINCT FROM OLD.confidence_score
+       OR NEW.incident_metadata IS DISTINCT FROM OLD.incident_metadata
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    THEN
+        RAISE EXCEPTION 'Forensic fields on csam_incident_reports are immutable for non-service_role callers';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_csam_incident_report_immutability ON public.csam_incident_reports;
+CREATE TRIGGER trg_enforce_csam_incident_report_immutability
+    BEFORE UPDATE ON public.csam_incident_reports
+    FOR EACH ROW
+    EXECUTE FUNCTION public.enforce_csam_incident_report_immutability();
+
 CREATE OR REPLACE FUNCTION public.prevent_active_csam_legal_hold_delete()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -290,14 +362,34 @@ CREATE TRIGGER trg_prevent_active_csam_legal_hold_delete
 -- Storage RLS helper & policies for 'media-quarantine' (defined after csam_incident_reports exists)
 CREATE OR REPLACE FUNCTION public.is_quarantine_object_locked(p_bucket TEXT, p_path TEXT)
 RETURNS BOOLEAN
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-    SELECT EXISTS (
+DECLARE
+    v_caller_uid UUID;
+    v_is_privileged BOOLEAN;
+BEGIN
+    v_is_privileged := current_user IN ('postgres', 'supabase_admin')
+        OR current_setting('role', true) = 'service_role'
+        OR auth.role() = 'service_role';
+
+    IF NOT v_is_privileged THEN
+        v_caller_uid := auth.uid();
+        IF v_caller_uid IS NULL
+           OR p_bucket IS DISTINCT FROM 'media-quarantine'
+           OR p_path IS NULL
+           OR (storage.foldername(p_path))[1] IS DISTINCT FROM v_caller_uid::text
+        THEN
+            RETURN false;
+        END IF;
+    END IF;
+
+    RETURN EXISTS (
         SELECT 1 FROM public.media_assets ma
         WHERE ma.storage_path = p_path
+          AND (v_is_privileged OR ma.owner_id = v_caller_uid)
           AND (
               ma.stage = 'quarantined'
               OR (ma.legal_hold_until IS NOT NULL AND ma.legal_hold_until > now())
@@ -309,6 +401,7 @@ AS $$
           AND cir.quarantine_path = p_path
           AND cir.legal_hold_until > now()
     );
+END;
 $$;
 
 REVOKE ALL ON FUNCTION public.is_quarantine_object_locked(TEXT, TEXT) FROM PUBLIC, anon;
@@ -375,6 +468,24 @@ ALTER TABLE public.reports
         'post', 'comment', 'profile', 'message', 'community',
         'livestream', 'video', 'story', 'product', 'sound', 'podcast'
     ));
+
+-- Safely dismiss pre-existing duplicate open/reviewing reports (keeping newest)
+-- before creating the partial unique index.
+WITH ranked_open_reports AS (
+    SELECT id,
+           ROW_NUMBER() OVER (
+               PARTITION BY reporter_id, target_type, target_id
+               ORDER BY created_at DESC, id DESC
+           ) AS rn
+    FROM public.reports
+    WHERE status IN ('open', 'reviewing')
+      AND reporter_id IS NOT NULL
+)
+UPDATE public.reports r
+SET status = 'dismissed'
+FROM ranked_open_reports ror
+WHERE r.id = ror.id
+  AND ror.rn > 1;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_unique_open_per_user
     ON public.reports(reporter_id, target_type, target_id)
@@ -549,12 +660,13 @@ CREATE INDEX IF NOT EXISTS idx_comments_is_hidden
 CREATE OR REPLACE FUNCTION public.enforce_post_moderation_immutability()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
     IF NEW.is_hidden IS DISTINCT FROM OLD.is_hidden THEN
-        IF current_setting('role', true) = 'service_role'
+        IF current_user IN ('postgres', 'supabase_admin')
+           OR current_setting('role', true) = 'service_role'
            OR auth.role() = 'service_role'
            OR public.is_moderator()
         THEN
@@ -575,12 +687,13 @@ CREATE TRIGGER trg_enforce_post_moderation_immutability
 CREATE OR REPLACE FUNCTION public.enforce_comment_moderation_immutability()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
     IF NEW.is_hidden IS DISTINCT FROM OLD.is_hidden THEN
-        IF current_setting('role', true) = 'service_role'
+        IF current_user IN ('postgres', 'supabase_admin')
+           OR current_setting('role', true) = 'service_role'
            OR auth.role() = 'service_role'
            OR public.is_moderator()
         THEN
@@ -621,9 +734,11 @@ DECLARE
     v_report_id UUID;
     v_case_id UUID;
     v_case_priority public.moderation_priority;
+    v_case_source VARCHAR(24);
     v_case_signals JSONB;
     v_duplicate BOOLEAN := false;
     v_auto_hidden BOOLEAN := false;
+    v_was_already_auto_hidden BOOLEAN := false;
     v_critical_reporters INTEGER := 0;
     v_high_reporters INTEGER := 0;
     v_total_reporters INTEGER := 0;
@@ -680,6 +795,9 @@ BEGIN
         ELSE 1
     END;
 
+    -- Serialize concurrent report / moderation_case creation for the same target
+    PERFORM pg_advisory_xact_lock(hashtextextended(p_target_type || ':' || p_target_id::text, 0));
+
     -- Idempotent duplicate open-report check
     SELECT r.id INTO v_report_id
     FROM public.reports r
@@ -710,6 +828,31 @@ BEGIN
         END IF;
     END IF;
 
+    -- Look up existing active moderation case for this target
+    SELECT id, priority, source, signals
+    INTO v_case_id, v_case_priority, v_case_source, v_case_signals
+    FROM public.moderation_cases
+    WHERE target_type = p_target_type
+      AND target_id = p_target_id
+      AND status IN ('queued', 'assigned', 'escalated')
+    ORDER BY created_at DESC
+    LIMIT 1
+    FOR UPDATE;
+
+    -- If this is a duplicate open report and an active case already exists,
+    -- return immediately without mutating case signals/priority or logging duplicate audits.
+    IF v_duplicate AND v_case_id IS NOT NULL THEN
+        RETURN jsonb_build_object(
+            'report_id', v_report_id,
+            'case_id', v_case_id,
+            'priority', v_case_priority::TEXT,
+            'auto_hidden', (v_case_source = 'threshold_auto_hide' OR COALESCE((v_case_signals->>'auto_hidden')::BOOLEAN, false)),
+            'duplicate', true
+        );
+    END IF;
+
+    v_was_already_auto_hidden := (v_case_source = 'threshold_auto_hide');
+
     -- Aggregate distinct open reporters for this target
     SELECT
         COUNT(DISTINCT reporter_id)::INTEGER,
@@ -724,16 +867,6 @@ BEGIN
       AND status IN ('open', 'reviewing');
 
     -- Upsert or escalate active moderation case
-    SELECT id, priority, signals
-    INTO v_case_id, v_case_priority, v_case_signals
-    FROM public.moderation_cases
-    WHERE target_type = p_target_type
-      AND target_id = p_target_id
-      AND status IN ('queued', 'assigned', 'escalated')
-    ORDER BY created_at DESC
-    LIMIT 1
-    FOR UPDATE;
-
     IF v_case_id IS NULL THEN
         INSERT INTO public.moderation_cases (
             target_type,
@@ -758,7 +891,7 @@ BEGIN
             'queued',
             'user_report'
         )
-        RETURNING id, priority INTO v_case_id, v_case_priority;
+        RETURNING id, priority, source INTO v_case_id, v_case_priority, v_case_source;
     ELSE
         v_existing_rank := CASE v_case_priority
             WHEN 'critical'::public.moderation_priority THEN 4
@@ -818,18 +951,20 @@ BEGIN
             )
         WHERE id = v_case_id;
 
-        INSERT INTO public.audit_logs (actor_id, action, entity_type, entity_id, metadata)
-        VALUES (
-            v_reporter_id,
-            'moderation.threshold_auto_hide',
-            p_target_type,
-            p_target_id,
-            jsonb_build_object(
-                'case_id', v_case_id,
-                'critical_reporters', v_critical_reporters,
-                'high_reporters', v_high_reporters
-            )
-        );
+        IF NOT v_was_already_auto_hidden THEN
+            INSERT INTO public.audit_logs (actor_id, action, entity_type, entity_id, metadata)
+            VALUES (
+                v_reporter_id,
+                'moderation.threshold_auto_hide',
+                p_target_type,
+                p_target_id,
+                jsonb_build_object(
+                    'case_id', v_case_id,
+                    'critical_reporters', v_critical_reporters,
+                    'high_reporters', v_high_reporters
+                )
+            );
+        END IF;
     END IF;
 
     RETURN jsonb_build_object(
