@@ -1835,6 +1835,14 @@ describe('Task 4: Moderation Actions, Atomic Reporting, Feed Suppression, Two-Pe
 
       const feedStreamSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/components/feed-stream.tsx'), 'utf8');
       expect(feedStreamSrc).toContain('ReportContentModal');
+      expect(feedStreamSrc).toContain('onClose={handleCloseReportModal}');
+
+      const reportModalSrc = readFileSync(
+        resolve(process.cwd(), 'apps/web/src/components/moderation/report-content-modal.tsx'),
+        'utf8'
+      );
+      expect(reportModalSrc).toContain('onCloseRef');
+      expect(reportModalSrc).not.toContain('}, [isOpen, onClose]);');
 
       const composerSrc = readFileSync(resolve(process.cwd(), 'apps/web/src/components/universal-composer.tsx'), 'utf8');
       expect(composerSrc).toContain('UgcTermsGateModal');

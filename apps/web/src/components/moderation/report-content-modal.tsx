@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, AlertTriangle, CheckCircle2, Loader2, ShieldAlert } from 'lucide-react';
 import { REPORT_REASONS, type ReportReason, type ReportTargetType } from '@caribbean/trust-safety';
 import { reportContentAction } from '../../lib/moderation/report-actions';
@@ -78,17 +78,28 @@ export function ReportContentModal({
     autoHidden?: boolean;
   } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMessage(null);
     setSubmittedState(null);
+    setReason('spam');
+    setDetails('');
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -151,6 +151,19 @@ export default function FeedStream({
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [activeMenuPostId, setActiveMenuPostId] = useState<string | null>(null);
   const [reportModalPostId, setReportModalPostId] = useState<string | null>(null);
+  const handleCloseReportModal = useCallback(() => {
+    setReportModalPostId(null);
+  }, []);
+  const handleReportSubmitted = useCallback(
+    ({ autoHidden }: { autoHidden?: boolean }) => {
+      if (autoHidden && reportModalPostId) {
+        setPosts((prev) => prev.filter((p) => p.id !== reportModalPostId));
+      }
+      setShareToast('Report submitted for safety review.');
+      setTimeout(() => setShareToast(null), 4000);
+    },
+    [reportModalPostId]
+  );
   const [savedPosts, setSavedPosts] = useState<Set<string>>(
     () => new Set(mode === 'saved' ? initialPosts.map((p) => p.id) : [])
   );
@@ -1114,14 +1127,8 @@ export default function FeedStream({
         isOpen={Boolean(reportModalPostId)}
         targetType="post"
         targetId={reportModalPostId ?? ''}
-        onClose={() => setReportModalPostId(null)}
-        onSubmitted={({ autoHidden }) => {
-          if (autoHidden && reportModalPostId) {
-            setPosts((prev) => prev.filter((p) => p.id !== reportModalPostId));
-          }
-          setShareToast('Report submitted for safety review.');
-          setTimeout(() => setShareToast(null), 4000);
-        }}
+        onClose={handleCloseReportModal}
+        onSubmitted={handleReportSubmitted}
       />
 
       {/* Share Modal */}
