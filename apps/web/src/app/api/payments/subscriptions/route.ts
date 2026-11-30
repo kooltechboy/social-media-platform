@@ -7,8 +7,10 @@ import {
 import { getCurrentUser, createServiceSupabaseClient } from '@/lib/supabase/server';
 import {
   BUSINESS_SYNCED_TIERS,
+  isBusinessTierCategory,
   resolveOwnedBusinessId,
 } from '@/lib/payments/subscription-sync';
+import { sanitizeReturnUrl } from '@/lib/payments/return-url';
 
 export async function POST(request: NextRequest) {
   try {
@@ -36,6 +38,10 @@ export async function POST(request: NextRequest) {
 
     const registry = new ProviderRegistry();
     const adapter = registry.get('paypal') as any;
+    const defaultReturnUrl = `${request.nextUrl.origin}/financial-center/subscriptions?status=active`;
+    const defaultCancelUrl = `${request.nextUrl.origin}/financial-center/subscriptions?status=cancelled`;
+    const safeReturnUrl = sanitizeReturnUrl(returnUrl, defaultReturnUrl, request.nextUrl.origin);
+    const safeCancelUrl = sanitizeReturnUrl(cancelUrl, defaultCancelUrl, request.nextUrl.origin);
 
     if (tierId) {
       // 1. TUKUBI Platform Subscription (Creator Pro, Seller Pro, Business+, Patron)
@@ -47,6 +53,34 @@ export async function POST(request: NextRequest) {
 
       if (error || !tier) {
         return NextResponse.json({ error: 'Tier configuration not found' }, { status: 404 });
+      }
+
+      if (tier.is_active === false) {
+        return NextResponse.json({ error: 'This subscription tier is currently inactive.' }, { status: 400 });
+      }
+
+      const annualEnvVar = `PAYPAL_PLAN_${String(tier.id).toUpperCase()}_ANNUAL`;
+      const envAnnualPlanId =
+        typeof process !== 'undefined' ? process.env?.[annualEnvVar]?.trim() : undefined;
+      const configuredAnnualPlanId = envAnnualPlanId || tier.paypal_plan_id_annual || null;
+
+      if (normalizedInterval === 'annual' && !configuredAnnualPlanId) {
+        return NextResponse.json(
+          { error: 'Annual PayPal billing is not configured for this tier yet. Please select monthly billing.' },
+          { status: 400 }
+        );
+      }
+
+      const priceMinor =
+        normalizedInterval === 'annual'
+          ? Number(tier.price_minor_annual ?? 0)
+          : Number(tier.price_minor_monthly ?? 0);
+
+      if (priceMinor <= 0) {
+        return NextResponse.json(
+          { error: 'Free plans do not require PayPal subscription checkout.' },
+          { status: 400 }
+        );
       }
 
       let ownedBusinessId: string | null = null;
@@ -74,17 +108,20 @@ export async function POST(request: NextRequest) {
         const hasEnvOverride = Boolean(
           envVar && typeof process !== 'undefined' && process.env?.[envVar]?.trim()
         );
-        const paypalPlanId = hasEnvOverride
-          ? resolvePayPalPlanId(tier.id)
-          : resolvePayPalPlanId(tier.paypal_plan_id || tier.id);
+        const paypalPlanId =
+          normalizedInterval === 'annual' && configuredAnnualPlanId
+            ? configuredAnnualPlanId
+            : hasEnvOverride
+              ? resolvePayPalPlanId(tier.id)
+              : resolvePayPalPlanId(tier.paypal_plan_id || tier.id);
 
         const customId = `tukubi|${tier.id}|${user.id}|${ownedBusinessId || 'none'}`;
         const subResult = await adapter.createSubscription({
           planId: paypalPlanId,
           subscriberId: user.id,
           subscriberEmail: user.email,
-          returnUrl: returnUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=active`,
-          cancelUrl: cancelUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=cancelled`,
+          returnUrl: safeReturnUrl,
+          cancelUrl: safeCancelUrl,
           customId,
         });
 
@@ -92,27 +129,35 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: subResult.errorMessage || 'Failed to initialize subscription' }, { status: 400 });
         }
 
-        const priceMinor =
-          normalizedInterval === 'annual'
-            ? Number(tier.price_minor_annual ?? tier.price_minor_monthly ?? 0)
-            : Number(tier.price_minor_monthly ?? 0);
-        const periodDays = normalizedInterval === 'annual' ? 365 : 30;
+        const isBizTier = isBusinessTierCategory(tier.account_category, tier.id) && Boolean(ownedBusinessId);
+        const resolvedTargetType = isBizTier ? 'business' : (tier.account_category || 'user');
+        const resolvedTargetId = isBizTier && ownedBusinessId ? ownedBusinessId : user.id;
 
-        // Record pending commercial subscription
-        await supabase.from('commercial_subscriptions').upsert({
-          subscriber_id: user.id,
-          target_type: tier.account_category,
-          target_id: user.id,
+        // Record pending initiation in payment_intents (NEVER clobber active commercial_subscriptions before PayPal approval)
+        await supabase.from('payment_intents').insert({
+          payer_id: user.id,
+          product_type: 'digital_subscription',
+          reference_type: 'subscription',
+          reference_id: ownedBusinessId || null,
           tier_id: tier.id,
-          billing_interval: normalizedInterval,
-          price_minor: priceMinor,
-          currency: tier.currency || 'USD',
-          status: 'trialing',
-          payment_provider: 'paypal',
-          provider_subscription_id: subResult.providerSubscriptionId,
-          current_period_start: new Date().toISOString(),
-          current_period_end: new Date(Date.now() + periodDays * 86400000).toISOString(),
-        }, { onConflict: 'target_type,target_id' });
+          creator_id: null,
+          amount_minor: priceMinor,
+          currency: String(tier.currency || 'USD').toUpperCase(),
+          status: 'requires_action',
+          selected_provider: 'paypal',
+          provider_transaction_id: subResult.providerSubscriptionId,
+          idempotency_key: `sub_init_${subResult.providerSubscriptionId}`,
+          metadata: {
+            subscriptionFlow: 'paypal_billing',
+            tierId: tier.id,
+            planId: null,
+            businessId: ownedBusinessId || null,
+            businessSlug: businessSlug || null,
+            billingInterval: normalizedInterval,
+            targetType: resolvedTargetType,
+            targetId: resolvedTargetId,
+          },
+        });
 
         return NextResponse.json({
           success: true,
@@ -137,6 +182,18 @@ export async function POST(request: NextRequest) {
 
       if (error || !plan) {
         return NextResponse.json({ error: 'Creator plan not found' }, { status: 404 });
+      }
+
+      if (plan.is_active === false) {
+        return NextResponse.json({ error: 'This creator subscription plan is currently inactive.' }, { status: 400 });
+      }
+
+      const planPriceMinor = Number(plan.price_minor ?? 0);
+      if (planPriceMinor <= 0) {
+        return NextResponse.json(
+          { error: 'Free plans do not require PayPal subscription checkout.' },
+          { status: 400 }
+        );
       }
 
       if (adapter.createSubscription && adapter.isConfigured) {
@@ -165,14 +222,39 @@ export async function POST(request: NextRequest) {
           planId: paypalPlanId || plan.id,
           subscriberId: user.id,
           subscriberEmail: user.email,
-          returnUrl: returnUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=active`,
-          cancelUrl: cancelUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=cancelled`,
+          returnUrl: safeReturnUrl,
+          cancelUrl: safeCancelUrl,
           customId: `creator|${plan.id}|${user.id}`,
         });
 
         if (!subResult.success) {
           return NextResponse.json({ error: subResult.errorMessage || 'Failed to initialize creator subscription' }, { status: 400 });
         }
+
+        await supabase.from('payment_intents').insert({
+          payer_id: user.id,
+          product_type: 'digital_subscription',
+          reference_type: 'subscription',
+          reference_id: plan.id,
+          tier_id: null,
+          creator_id: plan.creator_id || null,
+          amount_minor: planPriceMinor,
+          currency: String(plan.currency || 'USD').toUpperCase(),
+          status: 'requires_action',
+          selected_provider: 'paypal',
+          provider_transaction_id: subResult.providerSubscriptionId,
+          idempotency_key: `sub_init_${subResult.providerSubscriptionId}`,
+          metadata: {
+            subscriptionFlow: 'paypal_billing',
+            tierId: null,
+            planId: plan.id,
+            businessId: null,
+            businessSlug: null,
+            billingInterval: plan.billing_interval === 'annual' ? 'annual' : 'monthly',
+            targetType: 'creator',
+            targetId: plan.creator_id || user.id,
+          },
+        });
 
         return NextResponse.json({
           success: true,
@@ -238,7 +320,10 @@ export async function DELETE(request: NextRequest) {
         .eq('id', subscriptionId);
 
       if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
-        const bizId = await resolveOwnedBusinessId(supabase, user.id);
+        const bizId =
+          commSub.target_type === 'business'
+            ? commSub.target_id
+            : await resolveOwnedBusinessId(supabase, user.id);
         if (bizId) {
           await supabase
             .from('business_subscriptions')

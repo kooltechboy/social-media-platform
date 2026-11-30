@@ -12,6 +12,32 @@ export type SubscriptionCheckoutResult =
   | { ok: false; error: string };
 
 /**
+ * Validates that a PayPal checkout / subscription redirect URL uses HTTPS
+ * and belongs to an official PayPal domain (paypal.com or *.paypal.com).
+ */
+export function validatePayPalRedirectUrl(rawUrl: unknown): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return null;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+
+  const hostname = parsedUrl.hostname.toLowerCase();
+  const isAllowedPayPalHost =
+    hostname === 'paypal.com' || hostname.endsWith('.paypal.com');
+  if (parsedUrl.protocol !== 'https:' || !isAllowedPayPalHost) {
+    return null;
+  }
+
+  return parsedUrl.toString();
+}
+
+/**
  * Initiates a self-serve PayPal platform subscription checkout via
  * POST /api/payments/subscriptions and validates the approval redirect URL.
  */
@@ -54,20 +80,8 @@ export async function startPayPalSubscriptionCheckout(
       };
     }
 
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(String(data.approvalUrl));
-    } catch {
-      return {
-        ok: false,
-        error: 'Invalid PayPal approval URL.',
-      };
-    }
-
-    const hostname = parsedUrl.hostname.toLowerCase();
-    const isAllowedPayPalHost =
-      hostname === 'paypal.com' || hostname.endsWith('.paypal.com');
-    if (parsedUrl.protocol !== 'https:' || !isAllowedPayPalHost) {
+    const validatedUrl = validatePayPalRedirectUrl(data.approvalUrl);
+    if (!validatedUrl) {
       return {
         ok: false,
         error: 'Invalid PayPal approval URL.',
@@ -76,7 +90,7 @@ export async function startPayPalSubscriptionCheckout(
 
     return {
       ok: true,
-      approvalUrl: parsedUrl.toString(),
+      approvalUrl: validatedUrl,
       providerSubscriptionId:
         typeof data.providerSubscriptionId === 'string'
           ? data.providerSubscriptionId

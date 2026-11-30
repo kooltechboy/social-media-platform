@@ -10,7 +10,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { tipCreatorAction } from '@/lib/creator/monetization-actions';
+import { validatePayPalRedirectUrl } from '@/lib/payments/client-subscription-checkout';
 
 interface CreatorTipModalProps {
   isOpen: boolean;
@@ -71,20 +71,39 @@ export default function CreatorTipModal({
 
     startTransition(async () => {
       try {
-        const res = await tipCreatorAction({
-          creatorId,
-          creatorHandle,
-          amountMinor,
-          currency: 'USD',
-          message: message.trim() || undefined,
-          isAnonymous,
+        const res = await fetch('/api/payments/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productType: 'creator_tip',
+            tipAmountMinor: amountMinor,
+            currency: 'USD',
+            creatorId,
+            creatorHandle,
+            message: message.trim() || undefined,
+            isAnonymous,
+            returnUrl: `${window.location.origin}/financial-center/transactions?status=success`,
+            cancelUrl: window.location.href,
+          }),
         });
 
-        if (!res.success) {
-          setErrorMsg(res.error || 'Failed to send tip.');
-        } else {
-          setCompletedTxId(res.transactionId || 'confirmed');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) {
+          setErrorMsg(data?.error || 'Failed to initiate PayPal tip checkout.');
+          return;
         }
+
+        if (data.redirectUrl) {
+          const safeUrl = validatePayPalRedirectUrl(data.redirectUrl);
+          if (!safeUrl) {
+            setErrorMsg('Invalid PayPal checkout redirect URL.');
+            return;
+          }
+          window.location.assign(safeUrl);
+          return;
+        }
+
+        setCompletedTxId(data.transactionId || data.intentId || 'confirmed');
       } catch (err: any) {
         setErrorMsg(err?.message || 'Network error processing tip.');
       }
@@ -249,7 +268,7 @@ export default function CreatorTipModal({
             {/* Double-entry Ledger Guarantee */}
             <div className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-2.5 text-[11px] text-brand-sandstone/70">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>95% goes directly to @{creatorHandle}. Verified double-entry settlement.</span>
+              <span>Settled securely via PayPal with transparent creator tier commissions.</span>
             </div>
 
             {/* Submit */}

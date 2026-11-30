@@ -122,6 +122,13 @@ ALTER TABLE public.subscriptions
     ADD CONSTRAINT subscriptions_tier_check
     CHECK (char_length(btrim(tier)) > 0);
 
+ALTER TABLE public.subscriptions
+    DROP CONSTRAINT IF EXISTS subscriptions_billing_source_check;
+
+ALTER TABLE public.subscriptions
+    ADD CONSTRAINT subscriptions_billing_source_check
+    CHECK (billing_source IN ('user_wallet', 'stripe', 'paypal', 'apple_iap', 'google_play', 'card'));
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_paypal_sub_id
     ON public.subscriptions(paypal_subscription_id)
     WHERE paypal_subscription_id IS NOT NULL;

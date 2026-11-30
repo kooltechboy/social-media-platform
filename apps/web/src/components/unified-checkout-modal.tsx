@@ -2,7 +2,6 @@
 
 import React, { useState, useTransition } from 'react';
 import {
-  CreditCard,
   CheckCircle,
   X,
   ShieldCheck,
@@ -14,6 +13,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { Money, isMarketplaceCommerceActive } from '@caribbean/payments';
+import { validatePayPalRedirectUrl } from '@/lib/payments/client-subscription-checkout';
 
 export interface UnifiedCheckoutModalProps {
   isOpen: boolean;
@@ -30,15 +30,12 @@ export interface UnifiedCheckoutModalProps {
   creatorReferralCode?: string;
 }
 
-type PaymentMethodType = 'paypal' | 'card';
-
 export default function UnifiedCheckoutModal({
   isOpen,
   onClose,
   product,
   creatorReferralCode,
 }: UnifiedCheckoutModalProps) {
-  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodType>('paypal');
   const [quantity, setQuantity] = useState(1);
   const [shippingAddress, setShippingAddress] = useState({
     fullName: '',
@@ -55,16 +52,9 @@ export default function UnifiedCheckoutModal({
 
   const canTransact = isMarketplaceCommerceActive();
 
-  const unitPrice = new Money(product.priceMinor, product.currency);
   const subtotalMinor = product.priceMinor * quantity;
   const subtotal = new Money(subtotalMinor, product.currency);
-
-  // Standard pass-through payment processing fee (2.9% + 30¢)
-  const processingFeeMinor = Math.round((subtotalMinor * 290) / 10000) + 30;
-  const processingFee = new Money(processingFeeMinor, product.currency);
-
-  const totalMinor = subtotalMinor + processingFeeMinor;
-  const total = new Money(totalMinor, product.currency);
+  const total = subtotal;
 
   function handleCompletePayment(e: React.FormEvent) {
     e.preventDefault();
@@ -85,7 +75,7 @@ export default function UnifiedCheckoutModal({
           body: JSON.stringify({
             productId: product.id,
             quantity,
-            provider: selectedMethod,
+            provider: 'paypal',
             creatorReferralCode,
             shippingAddress: product.productKind === 'physical' ? shippingAddress : undefined,
             returnUrl: `${window.location.origin}/financial-center/transactions?status=success`,
@@ -101,13 +91,18 @@ export default function UnifiedCheckoutModal({
         }
 
         if (data.redirectUrl) {
+          const safeUrl = validatePayPalRedirectUrl(data.redirectUrl);
+          if (!safeUrl) {
+            setErrorMessage('Invalid PayPal checkout redirect URL.');
+            return;
+          }
           setRedirecting(true);
-          window.location.href = data.redirectUrl;
+          window.location.assign(safeUrl);
           return;
         }
 
         if (data.status === 'succeeded') {
-          window.location.href = `/financial-center/transactions?status=success&intentId=${data.intentId}`;
+          window.location.assign(`/financial-center/transactions?status=success&intentId=${data.intentId}`);
           return;
         }
 
@@ -220,10 +215,6 @@ export default function UnifiedCheckoutModal({
                     <span className="text-emerald-400 font-semibold">Free Caribbean Standard</span>
                   </div>
                 )}
-                <div className="flex justify-between text-slate-400">
-                  <span>Pass-Through Processing Fee</span>
-                  <span className="text-slate-300 font-semibold">{processingFee.format()}</span>
-                </div>
                 <div className="flex justify-between text-sm font-black text-white pt-1 border-t border-slate-800">
                   <span>Total at Checkout</span>
                   <span className="text-brand-sunriseCoral">{total.format()} {product.currency}</span>
@@ -231,50 +222,22 @@ export default function UnifiedCheckoutModal({
               </div>
             </div>
 
-            {/* Payment Method Selector — Only active operational methods */}
-            <div className="space-y-3">
-              <label className="text-xs font-bold text-slate-200 block">Payment Method Options</label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {/* PayPal (Primary supported payment path) */}
-                <div
-                  onClick={() => !isPending && setSelectedMethod('paypal')}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                    selectedMethod === 'paypal'
-                      ? 'bg-slate-800 border-blue-400 text-white shadow-md ring-1 ring-blue-400/50'
-                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Globe className="w-4 h-4 text-blue-400" />
-                    <div>
-                      <div className="text-xs font-bold">PayPal</div>
-                      <div className="text-[10px] text-slate-400">Global diaspora rail</div>
+            {/* Payment Method — PayPal Checkout (wallet & guest card checkout) */}
+            <div className="space-y-2.5">
+              <label className="text-xs font-bold text-slate-200 block">Payment Method</label>
+              <div className="p-3.5 rounded-2xl border bg-slate-800 border-blue-400 text-white shadow-md ring-1 ring-blue-400/50 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Globe className="w-4 h-4 text-blue-400" />
+                  <div>
+                    <div className="text-xs font-bold">PayPal Checkout</div>
+                    <div className="text-[10px] text-slate-300">
+                      PayPal Wallet, Debit &amp; Credit Cards via PayPal
                     </div>
                   </div>
-                  <span className="text-[10px] text-blue-400 font-bold bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/30">
-                    Primary
-                  </span>
                 </div>
-
-                {/* Credit / Debit Card */}
-                <div
-                  onClick={() => !isPending && setSelectedMethod('card')}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                    selectedMethod === 'card'
-                      ? 'bg-slate-800 border-brand-sunriseCoral text-white shadow-md ring-1 ring-brand-sunriseCoral/50'
-                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <CreditCard className="w-4 h-4 text-brand-sunriseCoral" />
-                    <div>
-                      <div className="text-xs font-bold">Credit / Debit Card</div>
-                      <div className="text-[10px] text-slate-400">Visa, Mastercard</div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] text-emerald-400 font-semibold">Active</span>
-                </div>
+                <span className="text-[10px] text-blue-400 font-bold bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/30">
+                  Primary
+                </span>
               </div>
             </div>
 

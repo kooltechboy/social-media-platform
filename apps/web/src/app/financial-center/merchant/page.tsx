@@ -13,13 +13,30 @@ export default async function MerchantFinancialPage() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return null;
 
-  const [businessRes, subRes, snapshotsRes] = await Promise.all([
-    supabase.from('businesses').select('id, name, slug, currency').eq('owner_id', user.id).maybeSingle(),
-    supabase.from('business_subscriptions').select('plan_id, status, current_period_end').maybeSingle(),
-    supabase.from('commission_snapshots').select('*').eq('seller_id', user.id).order('created_at', { ascending: false }).limit(10),
+  const [businessRes, snapshotsRes] = await Promise.all([
+    supabase
+      .from('businesses')
+      .select('id, name, slug, currency')
+      .eq('owner_id', user.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('commission_snapshots')
+      .select('*')
+      .eq('seller_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(10),
   ]);
 
   const business = businessRes.data;
+  const subRes = business?.id
+    ? await supabase
+        .from('business_subscriptions')
+        .select('plan_id, status, current_period_end')
+        .eq('business_id', business.id)
+        .maybeSingle()
+    : { data: null };
   const currentSub = subRes?.data;
   const snapshots = (snapshotsRes.data ?? []) as any[];
 

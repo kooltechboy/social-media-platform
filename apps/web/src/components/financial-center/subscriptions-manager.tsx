@@ -158,7 +158,7 @@ export default function SubscriptionsManager({
         );
       } else {
         setCreatorSubs((prev) =>
-          prev.map((sub) => (sub.id === subscriptionId ? { ...sub, status: 'canceled', cancelAtPeriodEnd: true } : sub))
+          prev.map((sub) => (sub.id === subscriptionId ? { ...sub, status: 'cancelled', cancelAtPeriodEnd: true } : sub))
         );
       }
       setConfirmCancelId(null);
@@ -177,6 +177,7 @@ export default function SubscriptionsManager({
       tier.accountCategory === 'merchant' || tier.accountCategory === 'business';
     const result = await startPayPalSubscriptionCheckout({
       tierId: tier.id,
+      billingInterval: 'monthly',
       businessSlug: isBusinessCategory && defaultBusinessSlug ? defaultBusinessSlug : undefined,
     });
 

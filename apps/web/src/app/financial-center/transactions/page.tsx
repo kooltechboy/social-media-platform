@@ -34,7 +34,8 @@ export default async function TransactionsPage({
     supabase
       .from('ledger_accounts')
       .select('id, account_type, currency')
-      .eq('owner_id', user.id),
+      .eq('owner_id', user.id)
+      .in('account_type', ['Payments_wallet', 'creator_pending']),
   ]);
 
   const MODEL_A_TYPES = new Set(['TUKUBI_SUBSCRIPTION', 'AD_PAYMENT', 'BOOST_PAYMENT']);

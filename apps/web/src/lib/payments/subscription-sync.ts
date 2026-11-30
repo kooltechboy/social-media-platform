@@ -151,6 +151,17 @@ export async function resolveOwnedBusinessId(
   return biz?.id || null;
 }
 
+export function isBusinessTierCategory(
+  configuredCategory?: string | null,
+  tierId?: string
+): boolean {
+  return (
+    configuredCategory === 'merchant' ||
+    configuredCategory === 'business' ||
+    (tierId ? BUSINESS_SYNCED_TIERS.has(tierId) : false)
+  );
+}
+
 function inferTargetCategory(tierId: string, configuredCategory?: string | null): AccountCategory {
   if (
     configuredCategory === 'user' ||
@@ -229,8 +240,9 @@ export async function activatePlatformSubscription(
     }
   }
 
+  const isBizTier = isBusinessTierCategory(tier?.account_category, params.tierId);
   let resolvedBusinessId: string | null = null;
-  if (BUSINESS_SYNCED_TIERS.has(params.tierId)) {
+  if (isBizTier) {
     resolvedBusinessId = await resolveOwnedBusinessId(supabase, params.userId, params.businessId);
     if (params.businessId && !resolvedBusinessId) {
       return {
@@ -249,7 +261,11 @@ export async function activatePlatformSubscription(
   const periodStart = params.periodStart || nowIso;
   const periodEnd =
     params.periodEnd || new Date(Date.now() + durationDays * 86400000).toISOString();
-  const targetType = inferTargetCategory(params.tierId, tier?.account_category);
+  const useBusinessTarget = isBizTier && Boolean(resolvedBusinessId);
+  const targetType = useBusinessTarget
+    ? 'business'
+    : inferTargetCategory(params.tierId, tier?.account_category);
+  const targetId = useBusinessTarget && resolvedBusinessId ? resolvedBusinessId : params.userId;
   const priceMinor = Number(
     billingInterval === 'annual'
       ? tier?.price_minor_annual ?? tier?.price_minor_monthly ?? 0
@@ -264,7 +280,7 @@ export async function activatePlatformSubscription(
       {
         subscriber_id: params.userId,
         target_type: targetType,
-        target_id: params.userId,
+        target_id: targetId,
         tier_id: params.tierId,
         billing_interval: billingInterval,
         price_minor: priceMinor,
@@ -549,8 +565,11 @@ export async function fulfillCapturedSubscriptionIntent(
   }
 
   if (resolvedTierId) {
-    let resolvedBusinessId: string | null = null;
-    if (intent.metadata?.businessSlug) {
+    let resolvedBusinessId: string | null =
+      typeof intent.metadata?.businessId === 'string' && intent.metadata.businessId.trim()
+        ? intent.metadata.businessId.trim()
+        : null;
+    if (!resolvedBusinessId && intent.metadata?.businessSlug) {
       const { data: biz } = await supabase
         .from('businesses')
         .select('id, owner_id')

@@ -276,12 +276,41 @@ export async function POST(
             const nowMs = Date.now();
             const nowIso = new Date(nowMs).toISOString();
             const saleIdempKey = `sub_sale_${saleId}`;
+            const INITIAL_BILLING_WINDOW_MS = 20 * 3600 * 1000;
+            const parsedSaleTimeMs = resource.create_time
+              ? new Date(resource.create_time).getTime()
+              : nowMs;
+            const effectiveSaleMs = Number.isFinite(parsedSaleTimeMs) ? parsedSaleTimeMs : nowMs;
 
-            const { data: existingSaleTx } = await supabase
-              .from('payment_transactions')
-              .select('id')
-              .eq('idempotency_key', saleIdempKey)
-              .maybeSingle();
+            const [{ data: existingSaleTx }, { data: activationTx }] = await Promise.all([
+              supabase
+                .from('payment_transactions')
+                .select('id')
+                .eq('idempotency_key', saleIdempKey)
+                .maybeSingle(),
+              supabase
+                .from('payment_transactions')
+                .select('id, created_at')
+                .eq('idempotency_key', `sub_act_${billingAgreementId}`)
+                .maybeSingle(),
+            ]);
+
+            const isWithinInitialCycle = (periodStartIso?: string | null): boolean => {
+              if (!activationTx) return false;
+              if (activationTx.created_at) {
+                const actMs = new Date(activationTx.created_at).getTime();
+                if (Number.isFinite(actMs) && Math.abs(effectiveSaleMs - actMs) < INITIAL_BILLING_WINDOW_MS) {
+                  return true;
+                }
+              }
+              if (periodStartIso) {
+                const startMs = new Date(periodStartIso).getTime();
+                if (Number.isFinite(startMs) && Math.abs(effectiveSaleMs - startMs) < INITIAL_BILLING_WINDOW_MS) {
+                  return true;
+                }
+              }
+              return false;
+            };
 
             // 1. Check TUKUBI Commercial Platform Subscription Renewal
             const { data: commSub } = await supabase
@@ -291,61 +320,67 @@ export async function POST(
               .maybeSingle();
 
             if (commSub) {
-              const durationDays = commSub.billing_interval === 'annual' ? 365 : 30;
-              const baseMs = Math.max(nowMs, new Date(commSub.current_period_end || 0).getTime());
-              const nextEndIso = new Date(baseMs + durationDays * 86400000).toISOString();
+              const initialCommAlreadyAccounted = isWithinInitialCycle(commSub.current_period_start);
+              if (!initialCommAlreadyAccounted) {
+                const durationDays = commSub.billing_interval === 'annual' ? 365 : 30;
+                const baseMs = Math.max(nowMs, new Date(commSub.current_period_end || 0).getTime());
+                const nextEndIso = new Date(baseMs + durationDays * 86400000).toISOString();
 
-              await supabase
-                .from('commercial_subscriptions')
-                .update({
-                  status: 'active',
-                  current_period_start: nowIso,
-                  current_period_end: nextEndIso,
-                  updated_at: nowIso,
-                })
-                .eq('id', commSub.id);
+                await supabase
+                  .from('commercial_subscriptions')
+                  .update({
+                    status: 'active',
+                    current_period_start: nowIso,
+                    current_period_end: nextEndIso,
+                    updated_at: nowIso,
+                  })
+                  .eq('id', commSub.id);
 
-              if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
-                const bizId = await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
-                if (bizId) {
-                  await supabase
-                    .from('business_subscriptions')
-                    .upsert(
-                      {
-                        business_id: bizId,
-                        plan_id: commSub.tier_id,
-                        status: 'active',
-                        current_period_start: nowIso,
-                        current_period_end: nextEndIso,
-                        updated_at: nowIso,
-                      },
-                      { onConflict: 'business_id' }
-                    );
+                if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
+                  const bizId =
+                    commSub.target_type === 'business'
+                      ? commSub.target_id
+                      : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
+                  if (bizId) {
+                    await supabase
+                      .from('business_subscriptions')
+                      .upsert(
+                        {
+                          business_id: bizId,
+                          plan_id: commSub.tier_id,
+                          status: 'active',
+                          current_period_start: nowIso,
+                          current_period_end: nextEndIso,
+                          updated_at: nowIso,
+                        },
+                        { onConflict: 'business_id' }
+                      );
+                  }
                 }
-              }
 
-              const grossMinor = parsedSaleMinor || Number(commSub.price_minor || 0);
-              if (!existingSaleTx && grossMinor > 0) {
-                const tx = await ledgerService.recordTransaction(supabase, {
-                  idempotencyKey: saleIdempKey,
-                  transactionType: 'TUKUBI_SUBSCRIPTION',
-                  payerId: commSub.subscriber_id,
-                  provider: 'paypal',
-                  providerTransactionId: saleId,
-                  grossAmountMinor: grossMinor,
-                  currency: saleCurrency || commSub.currency || 'USD',
-                  metadata: {
-                    billingAgreementId,
-                    tierId: commSub.tier_id,
-                    renewal: true,
-                  },
-                  initialStatus: 'PENDING',
-                });
+                const grossMinor = parsedSaleMinor || Number(commSub.price_minor || 0);
+                if (!existingSaleTx && grossMinor > 0) {
+                  const tx = await ledgerService.recordTransaction(supabase, {
+                    idempotencyKey: saleIdempKey,
+                    transactionType: 'TUKUBI_SUBSCRIPTION',
+                    payerId: commSub.subscriber_id,
+                    provider: 'paypal',
+                    providerTransactionId: saleId,
+                    grossAmountMinor: grossMinor,
+                    currency: saleCurrency || commSub.currency || 'USD',
+                    metadata: {
+                      billingAgreementId,
+                      tierId: commSub.tier_id,
+                      renewal: true,
+                    },
+                    initialStatus: 'PENDING',
+                  });
 
-                await ledgerService.settleTransaction(supabase, tx.id, {
-                  providerTransactionId: saleId,
-                  sellerCategory: 'business',
-                });
+                  await ledgerService.settleTransaction(supabase, tx.id, {
+                    providerTransactionId: saleId,
+                    sellerCategory: 'business',
+                  });
+                }
               }
             }
 
@@ -357,78 +392,81 @@ export async function POST(
               .maybeSingle();
 
             if (creatorSub) {
-              const [{ data: plan }, { data: creatorAcc }] = await Promise.all([
-                creatorSub.creator_subscription_plan_id
-                  ? supabase
-                      .from('creator_subscription_plans')
-                      .select('id, creator_id, name, billing_interval, price_minor, currency')
-                      .eq('id', creatorSub.creator_subscription_plan_id)
-                      .maybeSingle()
-                  : Promise.resolve({ data: null }),
-                supabase
-                  .from('creator_accounts')
-                  .select('id, profile_id')
-                  .eq('id', creatorSub.creator_account_id)
-                  .maybeSingle(),
-              ]);
+              const initialCreatorAlreadyAccounted = isWithinInitialCycle(creatorSub.created_at);
+              if (!initialCreatorAlreadyAccounted) {
+                const [{ data: plan }, { data: creatorAcc }] = await Promise.all([
+                  creatorSub.creator_subscription_plan_id
+                    ? supabase
+                        .from('creator_subscription_plans')
+                        .select('id, creator_id, name, billing_interval, price_minor, currency')
+                        .eq('id', creatorSub.creator_subscription_plan_id)
+                        .maybeSingle()
+                    : Promise.resolve({ data: null }),
+                  supabase
+                    .from('creator_accounts')
+                    .select('id, profile_id')
+                    .eq('id', creatorSub.creator_account_id)
+                    .maybeSingle(),
+                ]);
 
-              const durationDays = plan?.billing_interval === 'annual' ? 365 : 30;
-              const baseMs = Math.max(nowMs, new Date(creatorSub.current_period_end || 0).getTime());
-              const nextEndIso = new Date(baseMs + durationDays * 86400000).toISOString();
+                const durationDays = plan?.billing_interval === 'annual' ? 365 : 30;
+                const baseMs = Math.max(nowMs, new Date(creatorSub.current_period_end || 0).getTime());
+                const nextEndIso = new Date(baseMs + durationDays * 86400000).toISOString();
 
-              await supabase
-                .from('subscriptions')
-                .update({
-                  status: 'active',
-                  current_period_end: nextEndIso,
-                })
-                .eq('id', creatorSub.id);
+                await supabase
+                  .from('subscriptions')
+                  .update({
+                    status: 'active',
+                    current_period_end: nextEndIso,
+                  })
+                  .eq('id', creatorSub.id);
 
-              const creatorProfileId = plan?.creator_id || creatorAcc?.profile_id;
-              const grossMinor =
-                parsedSaleMinor || Number(plan?.price_minor ?? creatorSub.price_minor ?? 0);
+                const creatorProfileId = plan?.creator_id || creatorAcc?.profile_id;
+                const grossMinor =
+                  parsedSaleMinor || Number(plan?.price_minor ?? creatorSub.price_minor ?? 0);
 
-              if (!existingSaleTx && !commSub && creatorProfileId && grossMinor > 0) {
-                const creatorTierCode = await resolveCreatorTierCode(supabase, creatorProfileId);
-                const commissionEngine = new CommissionEngine();
-                const calc = commissionEngine.calculate({
-                  grossMinor,
-                  currency: saleCurrency || creatorSub.currency || 'USD',
-                  sellerCategory: 'creator',
-                  sellerTierCode: creatorTierCode,
-                  productType: 'creator_tip',
-                  processingCostBps: 0,
-                  processingCostFixedMinor: 0,
-                });
+                if (!existingSaleTx && !commSub && creatorProfileId && grossMinor > 0) {
+                  const creatorTierCode = await resolveCreatorTierCode(supabase, creatorProfileId);
+                  const commissionEngine = new CommissionEngine();
+                  const calc = commissionEngine.calculate({
+                    grossMinor,
+                    currency: saleCurrency || creatorSub.currency || 'USD',
+                    sellerCategory: 'creator',
+                    sellerTierCode: creatorTierCode,
+                    productType: 'creator_tip',
+                    processingCostBps: 0,
+                    processingCostFixedMinor: 0,
+                  });
 
-                const tx = await ledgerService.recordTransaction(supabase, {
-                  idempotencyKey: saleIdempKey,
-                  transactionType: 'CREATOR_SUBSCRIPTION',
-                  payerId: creatorSub.subscriber_id,
-                  recipientId: creatorProfileId,
-                  creatorId: creatorProfileId,
-                  provider: 'paypal',
-                  providerTransactionId: saleId,
-                  grossAmountMinor: grossMinor,
-                  platformFeeMinor: calc.commissionMinor,
-                  processingFeeMinor: 0,
-                  netAmountMinor: grossMinor - calc.commissionMinor,
-                  currency: saleCurrency || creatorSub.currency || 'USD',
-                  metadata: {
-                    billingAgreementId,
-                    planId: plan?.id || creatorSub.creator_subscription_plan_id,
-                    creatorTierCode,
-                    renewal: true,
-                  },
-                  initialStatus: 'PENDING',
-                });
+                  const tx = await ledgerService.recordTransaction(supabase, {
+                    idempotencyKey: saleIdempKey,
+                    transactionType: 'CREATOR_SUBSCRIPTION',
+                    payerId: creatorSub.subscriber_id,
+                    recipientId: creatorProfileId,
+                    creatorId: creatorProfileId,
+                    provider: 'paypal',
+                    providerTransactionId: saleId,
+                    grossAmountMinor: grossMinor,
+                    platformFeeMinor: calc.commissionMinor,
+                    processingFeeMinor: 0,
+                    netAmountMinor: grossMinor - calc.commissionMinor,
+                    currency: saleCurrency || creatorSub.currency || 'USD',
+                    metadata: {
+                      billingAgreementId,
+                      planId: plan?.id || creatorSub.creator_subscription_plan_id,
+                      creatorTierCode,
+                      renewal: true,
+                    },
+                    initialStatus: 'PENDING',
+                  });
 
-                await ledgerService.settleTransaction(supabase, tx.id, {
-                  providerTransactionId: saleId,
-                  sellerCategory: 'creator',
-                  sellerTierCode: creatorTierCode,
-                  productType: 'creator_tip',
-                });
+                  await ledgerService.settleTransaction(supabase, tx.id, {
+                    providerTransactionId: saleId,
+                    sellerCategory: 'creator',
+                    sellerTierCode: creatorTierCode,
+                    productType: 'creator_tip',
+                  });
+                }
               }
             }
           }
@@ -444,7 +482,7 @@ export async function POST(
           if (subId) {
             const { data: commSub } = await supabase
               .from('commercial_subscriptions')
-              .select('subscriber_id, tier_id')
+              .select('subscriber_id, tier_id, target_type, target_id')
               .eq('provider_subscription_id', subId)
               .maybeSingle();
 
@@ -462,7 +500,10 @@ export async function POST(
               .eq('paypal_subscription_id', subId);
 
             if (commSub && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
-              const bizId = await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
+              const bizId =
+                commSub.target_type === 'business'
+                  ? commSub.target_id
+                  : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
               if (bizId) {
                 await supabase
                   .from('business_subscriptions')
@@ -480,7 +521,7 @@ export async function POST(
           if (subId) {
             const { data: commSub } = await supabase
               .from('commercial_subscriptions')
-              .select('subscriber_id, tier_id')
+              .select('subscriber_id, tier_id, target_type, target_id')
               .eq('provider_subscription_id', subId)
               .maybeSingle();
 
@@ -495,7 +536,10 @@ export async function POST(
               .eq('paypal_subscription_id', subId);
 
             if (commSub && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
-              const bizId = await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
+              const bizId =
+                commSub.target_type === 'business'
+                  ? commSub.target_id
+                  : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
               if (bizId) {
                 await supabase
                   .from('business_subscriptions')

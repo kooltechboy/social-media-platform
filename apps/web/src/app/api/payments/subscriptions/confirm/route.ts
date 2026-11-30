@@ -35,7 +35,18 @@ export async function POST(request: NextRequest) {
 
     const subDetails = await adapter.getSubscription(subscriptionId);
     const providerStatus = String(subDetails.status || '').toUpperCase();
-    if (providerStatus !== 'ACTIVE' && providerStatus !== 'APPROVED') {
+    if (providerStatus === 'APPROVED' || providerStatus === 'APPROVAL_PENDING') {
+      return NextResponse.json(
+        {
+          success: false,
+          pending: true,
+          status: providerStatus,
+          error: 'PayPal subscription approval is still finalizing; please retry in a moment.',
+        },
+        { status: 202 }
+      );
+    }
+    if (providerStatus !== 'ACTIVE') {
       return NextResponse.json(
         { error: `Subscription is not active yet (status: ${subDetails.status})` },
         { status: 400 }
@@ -45,18 +56,33 @@ export async function POST(request: NextRequest) {
     const raw = (subDetails.raw || {}) as Record<string, any>;
     const parsed = parseSubscriptionCustomId(raw.custom_id);
 
-    const [{ data: existingCommSub }, { data: existingCreatorSub }] = await Promise.all([
-      supabase
-        .from('commercial_subscriptions')
-        .select('id, subscriber_id, tier_id, billing_interval')
-        .eq('provider_subscription_id', subscriptionId)
-        .maybeSingle(),
-      supabase
-        .from('subscriptions')
-        .select('id, subscriber_id, creator_subscription_plan_id')
-        .eq('paypal_subscription_id', subscriptionId)
-        .maybeSingle(),
-    ]);
+    const [{ data: existingCommSub }, { data: existingCreatorSub }, { data: pendingSubIntent }] =
+      await Promise.all([
+        supabase
+          .from('commercial_subscriptions')
+          .select('id, subscriber_id, tier_id, billing_interval, target_type, target_id')
+          .eq('provider_subscription_id', subscriptionId)
+          .maybeSingle(),
+        supabase
+          .from('subscriptions')
+          .select('id, subscriber_id, creator_subscription_plan_id')
+          .eq('paypal_subscription_id', subscriptionId)
+          .maybeSingle(),
+        supabase
+          .from('payment_intents')
+          .select('id, payer_id, tier_id, reference_id, metadata')
+          .eq('provider_transaction_id', subscriptionId)
+          .maybeSingle(),
+      ]);
+
+    const markIntentSucceeded = async () => {
+      if (pendingSubIntent?.id) {
+        await supabase
+          .from('payment_intents')
+          .update({ status: 'succeeded' })
+          .eq('id', pendingSubIntent.id);
+      }
+    };
 
     if (parsed) {
       if (parsed.userId !== user.id) {
@@ -73,10 +99,14 @@ export async function POST(request: NextRequest) {
           providerSubscriptionId: subscriptionId,
           providerPlanId: raw.plan_id,
           provider: 'paypal',
-          businessId: parsed.businessId,
-          billingInterval: existingCommSub?.billing_interval || 'monthly',
+          businessId: parsed.businessId || pendingSubIntent?.metadata?.businessId || null,
+          billingInterval:
+            existingCommSub?.billing_interval ||
+            pendingSubIntent?.metadata?.billingInterval ||
+            'monthly',
           periodEnd: subDetails.currentPeriodEnd,
           idempotencyKey: `sub_act_${subscriptionId}`,
+          paymentIntentId: pendingSubIntent?.id || null,
         });
 
         if (!result.activated) {
@@ -86,6 +116,7 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        await markIntentSucceeded();
         return NextResponse.json({
           success: true,
           status: 'active',
@@ -102,6 +133,7 @@ export async function POST(request: NextRequest) {
         provider: 'paypal',
         periodEnd: subDetails.currentPeriodEnd,
         idempotencyKey: `sub_act_${subscriptionId}`,
+        paymentIntentId: pendingSubIntent?.id || null,
       });
 
       if (!creatorResult.activated) {
@@ -111,12 +143,83 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      await markIntentSucceeded();
       return NextResponse.json({
         success: true,
         status: 'active',
         planId: parsed.planId,
         providerSubscriptionId: subscriptionId,
       });
+    }
+
+    if (pendingSubIntent) {
+      if (pendingSubIntent.payer_id !== user.id) {
+        return NextResponse.json(
+          { error: 'Forbidden: subscription belongs to another user' },
+          { status: 403 }
+        );
+      }
+
+      const intentTierId = pendingSubIntent.tier_id || pendingSubIntent.metadata?.tierId;
+      const intentPlanId = pendingSubIntent.metadata?.planId || (!intentTierId ? pendingSubIntent.reference_id : null);
+
+      if (intentTierId) {
+        const result = await activatePlatformSubscription(supabase, {
+          tierId: intentTierId,
+          userId: user.id,
+          providerSubscriptionId: subscriptionId,
+          providerPlanId: raw.plan_id,
+          provider: 'paypal',
+          businessId: pendingSubIntent.metadata?.businessId || null,
+          billingInterval: pendingSubIntent.metadata?.billingInterval || 'monthly',
+          periodEnd: subDetails.currentPeriodEnd,
+          idempotencyKey: `sub_act_${subscriptionId}`,
+          paymentIntentId: pendingSubIntent.id,
+        });
+
+        if (!result.activated) {
+          return NextResponse.json(
+            { error: result.error || 'Failed to activate subscription' },
+            { status: 400 }
+          );
+        }
+
+        await markIntentSucceeded();
+        return NextResponse.json({
+          success: true,
+          status: 'active',
+          tierId: intentTierId,
+          providerSubscriptionId: subscriptionId,
+        });
+      }
+
+      if (intentPlanId) {
+        const creatorResult = await activateCreatorFanSubscription(supabase, {
+          planId: intentPlanId,
+          userId: user.id,
+          providerSubscriptionId: subscriptionId,
+          providerPlanId: raw.plan_id,
+          provider: 'paypal',
+          periodEnd: subDetails.currentPeriodEnd,
+          idempotencyKey: `sub_act_${subscriptionId}`,
+          paymentIntentId: pendingSubIntent.id,
+        });
+
+        if (!creatorResult.activated) {
+          return NextResponse.json(
+            { error: creatorResult.error || 'Failed to activate creator subscription' },
+            { status: 400 }
+          );
+        }
+
+        await markIntentSucceeded();
+        return NextResponse.json({
+          success: true,
+          status: 'active',
+          planId: intentPlanId,
+          providerSubscriptionId: subscriptionId,
+        });
+      }
     }
 
     if (existingCommSub) {
@@ -133,6 +236,7 @@ export async function POST(request: NextRequest) {
         providerSubscriptionId: subscriptionId,
         providerPlanId: raw.plan_id,
         provider: 'paypal',
+        businessId: existingCommSub.target_type === 'business' ? existingCommSub.target_id : null,
         billingInterval: existingCommSub.billing_interval || 'monthly',
         periodEnd: subDetails.currentPeriodEnd,
         idempotencyKey: `sub_act_${subscriptionId}`,

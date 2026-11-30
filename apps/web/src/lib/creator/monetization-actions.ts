@@ -547,21 +547,34 @@ export async function requestCreatorPayoutAction(formData: FormData): Promise<Cr
   const availableMinor = sumLedgerMinorUnits(entries ?? []);
   const thresholdMinor = creatorAcc.payout_threshold_minor || 5000;
 
-  if (availableMinor < thresholdMinor) {
+  // 3. Subtract any already queued/processing payouts before validating threshold & reserving
+  const serviceSupabase = (await createServiceSupabaseClient()) || supabase;
+  const { data: pendingPayouts } = await serviceSupabase
+    .from('payouts')
+    .select('amount_minor')
+    .eq('creator_account_id', creatorAcc.id)
+    .in('state', ['queued', 'processing']);
+
+  const pendingPayoutsMinor = (pendingPayouts ?? []).reduce(
+    (sum: number, row: any) => sum + Number(row.amount_minor || 0),
+    0
+  );
+  const withdrawableMinor = Math.max(0, availableMinor - pendingPayoutsMinor);
+
+  if (withdrawableMinor < thresholdMinor) {
     return {
       success: false,
-      error: `Available balance ($${(availableMinor / 100).toFixed(2)}) is below the minimum threshold ($${(thresholdMinor / 100).toFixed(2)}).`,
+      error: `Available balance ($${(withdrawableMinor / 100).toFixed(2)}) is below the minimum threshold ($${(thresholdMinor / 100).toFixed(2)}).`,
     };
   }
 
-  // 3. Queue payout via service client (public.payouts is service-role-only under RLS)
-  const serviceSupabase = (await createServiceSupabaseClient()) || supabase;
+  // 4. Queue payout via service client (public.payouts is service-role-only under RLS)
   const idempotencyKey = `payout_${user.id}_${Date.now()}`;
   const { data: payout, error: payoutErr } = await serviceSupabase
     .from('payouts')
     .insert({
       creator_account_id: creatorAcc.id,
-      amount_minor: availableMinor,
+      amount_minor: withdrawableMinor,
       currency: ledgerAcc.currency || 'USD',
       provider: 'paypal',
       state: 'queued',

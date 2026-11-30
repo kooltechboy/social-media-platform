@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { SELLER_PLANS } from '@caribbean/payments';
+import { PayPalAdapter, SELLER_PLANS } from '@caribbean/payments';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -420,6 +420,40 @@ export async function upgradeSellerPlanAction(
         error: 'Paid subscription upgrades require a completed PayPal checkout or active subscription.',
       };
     }
+  } else {
+    // Downgrading to business_free: cancel any active paid PayPal subscription for this business
+    const { data: activeBizSubs } = await serviceSupabase
+      .from('commercial_subscriptions')
+      .select('id, target_type, target_id, provider_subscription_id, payment_provider, status')
+      .eq('subscriber_id', user.id)
+      .in('target_type', ['business', 'merchant'])
+      .in('status', ['active', 'trialing', 'past_due']);
+
+    const matchingSubs = (activeBizSubs ?? []).filter(
+      (sub: any) => sub.target_id === business.id || sub.target_id === user.id
+    );
+
+    const nowIso = new Date().toISOString();
+    const paypalAdapter = new PayPalAdapter();
+
+    for (const sub of matchingSubs) {
+      if (sub.provider_subscription_id && (sub.payment_provider || 'paypal') === 'paypal') {
+        if (paypalAdapter.isConfigured) {
+          await paypalAdapter
+            .cancelSubscription(sub.provider_subscription_id, 'Downgraded business plan to Business Free')
+            .catch(() => ({}));
+        }
+      }
+
+      await serviceSupabase
+        .from('commercial_subscriptions')
+        .update({
+          status: 'canceled',
+          cancel_at_period_end: false,
+          updated_at: nowIso,
+        })
+        .eq('id', sub.id);
+    }
   }
 
   // Insert or update business subscription via service role (client writes blocked by 00125 RLS)
@@ -429,6 +463,7 @@ export async function upgradeSellerPlanAction(
       business_id: business.id,
       plan_id: planId,
       status: 'active',
+      cancel_at_period_end: false,
       payment_intent_id: paymentIntentId || null,
       current_period_start: new Date().toISOString(),
       current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(),

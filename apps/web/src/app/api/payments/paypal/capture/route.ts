@@ -8,6 +8,14 @@ import {
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getCurrentUser().catch(() => null);
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Unauthorized. Sign in to confirm PayPal capture.' },
+        { status: 401 }
+      );
+    }
+
     const { token, intentId } = await request.json(); // token is the PayPal order ID
     if (!token || !intentId) {
       return NextResponse.json({ error: 'Missing token or intentId' }, { status: 400 });
@@ -27,10 +35,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Payment intent record not found' }, { status: 404 });
     }
 
-    // Verify caller ownership when session is available
-    const user = await getCurrentUser().catch(() => null);
     const intentPayerId = intent.payer_id || intent.user_id;
-    if (user && intentPayerId && intentPayerId !== user.id) {
+    if (intentPayerId && intentPayerId !== user.id) {
       return NextResponse.json({ error: 'Forbidden: payment intent belongs to another user' }, { status: 403 });
     }
 

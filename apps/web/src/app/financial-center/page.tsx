@@ -4,11 +4,17 @@ import {
   getCurrentUser,
 } from "../../lib/supabase/server";
 import FinancialOverview from "../../components/financial-center/financial-overview";
+import PaypalReturnSync from "../../components/financial-center/paypal-return-sync";
 import { Money, sumLedgerMinorUnits } from "@caribbean/payments";
 
 export const dynamic = "force-dynamic";
 
-export default async function FinancialCenterOverviewPage() {
+export default async function FinancialCenterOverviewPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ status?: string; intentId?: string; token?: string }>;
+}) {
+  const params = searchParams ? await searchParams : {};
   const user = await getCurrentUser();
   if (!user) return null;
 
@@ -26,7 +32,8 @@ export default async function FinancialCenterOverviewPage() {
       supabase
         .from("ledger_accounts")
         .select("id, account_type, currency")
-        .eq("owner_id", user.id),
+        .eq("owner_id", user.id)
+        .in("account_type", ["Payments_wallet", "creator_pending"]),
       supabase
         .from("creator_accounts")
         .select("id")
@@ -83,14 +90,22 @@ export default async function FinancialCenterOverviewPage() {
   const creatorMoney = new Money(creatorPendingMinor, creatorCurrency);
 
   return (
-    <FinancialOverview
-      paymentMethodsCount={paymentMethodsCount}
-      connectedProvidersCount={connectedProvidersCount}
-      recentTransactionsCount={recentTransactionsCount}
-      activeSubscriptionsCount={activeSubscriptionsCount}
-      creatorPendingFormatted={creatorMoney.format()}
-      hasCreatorAccount={Boolean(creatorRes.data)}
-    />
+    <div className="space-y-6">
+      <PaypalReturnSync
+        mode="capture"
+        intentId={params.intentId}
+        token={params.token}
+        returnStatus={params.status}
+      />
+      <FinancialOverview
+        paymentMethodsCount={paymentMethodsCount}
+        connectedProvidersCount={connectedProvidersCount}
+        recentTransactionsCount={recentTransactionsCount}
+        activeSubscriptionsCount={activeSubscriptionsCount}
+        creatorPendingFormatted={creatorMoney.format()}
+        hasCreatorAccount={Boolean(creatorRes.data)}
+      />
+    </div>
   );
 }
 

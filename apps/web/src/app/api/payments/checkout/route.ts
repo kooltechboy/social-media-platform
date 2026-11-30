@@ -8,6 +8,10 @@ import {
   type ProductType,
 } from '@caribbean/payments';
 import { getCurrentUser, createServiceSupabaseClient } from '@/lib/supabase/server';
+import {
+  mergeIntentIdIntoReturnUrl,
+  sanitizeReturnUrl,
+} from '@/lib/payments/return-url';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -70,7 +74,11 @@ export async function POST(request: NextRequest) {
       grossAmountMinor = product.price_minor * quantity;
       resolvedCurrency = product.currency.toUpperCase();
       resolvedSellerId = product.seller_id;
-      resolvedProductType = (product.product_kind as ProductType) || 'physical_goods';
+      const productKind = String(product.product_kind || 'physical');
+      resolvedProductType =
+        productKind === 'digital' && platform !== 'web'
+          ? 'digital_subscription'
+          : 'physical_goods';
       itemDescription = `${product.title} (x${quantity})`;
     } else if (tierId) {
       // TUKUBI Platform Plan Subscription (Model A: TUKUBI Revenue)
@@ -82,6 +90,9 @@ export async function POST(request: NextRequest) {
 
       if (tierErr || !tier) {
         return NextResponse.json({ error: 'Subscription plan not found' }, { status: 404 });
+      }
+      if (tier.is_active === false) {
+        return NextResponse.json({ error: 'Subscription tier is currently inactive.' }, { status: 400 });
       }
 
       grossAmountMinor = isAnnual ? tier.price_minor_annual : tier.price_minor_monthly;
@@ -99,6 +110,9 @@ export async function POST(request: NextRequest) {
       if (planErr || !plan) {
         return NextResponse.json({ error: 'Creator subscription plan not found' }, { status: 404 });
       }
+      if (plan.is_active === false) {
+        return NextResponse.json({ error: 'Creator subscription plan is currently inactive.' }, { status: 400 });
+      }
 
       grossAmountMinor = plan.price_minor;
       resolvedCurrency = plan.currency.toUpperCase();
@@ -107,10 +121,24 @@ export async function POST(request: NextRequest) {
       itemDescription = `Creator Plan: ${plan.name}`;
     } else if (productType === 'creator_tip') {
       // Direct Fan Tip
-      if (!rawCreatorId || typeof rawCreatorId !== 'string' || !rawCreatorId.trim()) {
+      let targetCreatorId = typeof rawCreatorId === 'string' ? rawCreatorId.trim() : '';
+      if (!targetCreatorId && typeof body.creatorHandle === 'string' && body.creatorHandle.trim()) {
+        const cleanHandle = body.creatorHandle.replace(/^@/, '').trim();
+        if (cleanHandle) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('id')
+            .ilike('username', cleanHandle)
+            .maybeSingle();
+          if (profile?.id) {
+            targetCreatorId = profile.id;
+          }
+        }
+      }
+      if (!targetCreatorId) {
         return NextResponse.json({ error: 'Creator ID is required for creator tips.' }, { status: 400 });
       }
-      if (rawCreatorId.trim() === user.id) {
+      if (targetCreatorId === user.id) {
         return NextResponse.json({ error: 'You cannot tip yourself.' }, { status: 400 });
       }
       const tip = Number(tipAmountMinor);
@@ -119,7 +147,7 @@ export async function POST(request: NextRequest) {
       }
       grossAmountMinor = tip;
       resolvedCurrency = (body.currency || 'USD').toUpperCase();
-      resolvedCreatorId = rawCreatorId.trim();
+      resolvedCreatorId = targetCreatorId;
       resolvedProductType = 'creator_tip';
       itemDescription = 'Creator Fan Tip';
     } else if (campaignId || productType === 'business_ad') {
@@ -211,6 +239,46 @@ export async function POST(request: NextRequest) {
     const rawReferenceId = productId || planId || campaignId || body.referenceId || null;
     const safeReferenceId =
       typeof rawReferenceId === 'string' && UUID_REGEX.test(rawReferenceId) ? rawReferenceId : null;
+
+    let createdOrderId: string | null = null;
+    if (productId) {
+      const { data: createdOrder, error: orderErr } = await supabase
+        .from('orders')
+        .insert({
+          buyer_id: user.id,
+          seller_id: resolvedSellerId,
+          status: 'pending_payment',
+          subtotal_minor: grossAmountMinor,
+          platform_fee_minor: 0,
+          total_minor: grossAmountMinor,
+          currency: resolvedCurrency,
+          idempotency_key: `ord_${idempotencyKey}`,
+          shipping_address: body.shippingAddress || null,
+        })
+        .select('id')
+        .single();
+
+      if (orderErr || !createdOrder) {
+        console.error('[checkout] Pending order creation error:', orderErr);
+        return NextResponse.json({ error: 'Failed to create pending order' }, { status: 500 });
+      }
+      createdOrderId = createdOrder.id;
+
+      const { error: orderItemErr } = await supabase.from('order_items').insert({
+        order_id: createdOrderId,
+        product_id: productId,
+        quantity,
+        unit_price_minor: Math.round(grossAmountMinor / quantity),
+        line_total_minor: grossAmountMinor,
+      });
+
+      if (orderItemErr) {
+        await supabase.from('orders').delete().eq('id', createdOrderId);
+        console.error('[checkout] Order item creation error:', orderItemErr);
+        return NextResponse.json({ error: 'Failed to create order items' }, { status: 500 });
+      }
+    }
+
     const intentMetadata = {
       productType: resolvedProductType,
       tierId: tierId || null,
@@ -218,6 +286,7 @@ export async function POST(request: NextRequest) {
       campaignId: campaignId || body.referenceId || null,
       businessSlug: body.businessSlug || null,
       isAnnual: Boolean(isAnnual),
+      orderId: createdOrderId,
     };
 
     const { data: dbIntent, error: intentError } = await supabase
@@ -227,7 +296,7 @@ export async function POST(request: NextRequest) {
         payer_id: intent.payerId,
         product_type: intent.productType,
         reference_type: productId ? 'order' : (tierId || planId ? 'subscription' : (campaignId || productType === 'business_ad' ? 'ad_campaign' : 'tip')),
-        reference_id: safeReferenceId,
+        reference_id: createdOrderId || safeReferenceId,
         tier_id: tierId || null,
         metadata: intentMetadata,
         amount_minor: intent.amountMinor,
@@ -242,6 +311,9 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (intentError) {
+      if (createdOrderId) {
+        await supabase.from('orders').delete().eq('id', createdOrderId);
+      }
       console.error('[checkout] Payment intent creation error:', intentError);
       return NextResponse.json({ error: 'Failed to initiate payment intent' }, { status: 500 });
     }
@@ -255,14 +327,24 @@ export async function POST(request: NextRequest) {
     const isAd = Boolean(campaignId || productType === 'business_ad');
     const adReturnUrl = `${request.nextUrl.origin}/ads?checkout=success&intentId=${persistedIntentId}&campaignId=${campaignId || body.referenceId}`;
     const adCancelUrl = `${request.nextUrl.origin}/ads?checkout=cancelled&campaignId=${campaignId || body.referenceId}`;
+    const defaultReturnUrl = isAd
+      ? adReturnUrl
+      : `${request.nextUrl.origin}/financial-center/transactions?status=success&intentId=${persistedIntentId}`;
+    const defaultCancelUrl = isAd
+      ? adCancelUrl
+      : `${request.nextUrl.origin}/financial-center?status=cancelled`;
+
+    const safeReturnUrl = sanitizeReturnUrl(returnUrl, defaultReturnUrl, request.nextUrl.origin);
+    const resolvedReturnUrl = mergeIntentIdIntoReturnUrl(safeReturnUrl, persistedIntentId);
+    const resolvedCancelUrl = sanitizeReturnUrl(cancelUrl, defaultCancelUrl, request.nextUrl.origin);
 
     const chargeResult = await adapter.charge({
       amountMinor: grossAmountMinor,
       currency: resolvedCurrency,
       idempotencyKey: persistedIntentId,
       customerEmail: user.email || undefined,
-      returnUrl: returnUrl || (isAd ? adReturnUrl : `${request.nextUrl.origin}/financial-center/transactions?status=success&intentId=${persistedIntentId}`),
-      cancelUrl: cancelUrl || (isAd ? adCancelUrl : `${request.nextUrl.origin}/financial-center?status=cancelled`),
+      returnUrl: resolvedReturnUrl,
+      cancelUrl: resolvedCancelUrl,
       metadata: {
         intentId: persistedIntentId,
         payerId: user.id,
@@ -272,6 +354,9 @@ export async function POST(request: NextRequest) {
 
     if (!chargeResult.success) {
       await supabase.from('payment_intents').update({ status: 'failed' }).eq('id', persistedIntentId);
+      if (createdOrderId) {
+        await supabase.from('orders').delete().eq('id', createdOrderId);
+      }
       return NextResponse.json({ error: chargeResult.errorMessage || 'Provider transaction initiation failed' }, { status: 400 });
     }
 

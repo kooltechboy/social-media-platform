@@ -27,7 +27,7 @@ export type PayPalReturnAction =
     };
 
 export interface PayPalSyncResult {
-  status: 'idle' | 'success' | 'error';
+  status: 'idle' | 'pending' | 'success' | 'error';
   message: string | null;
 }
 
@@ -85,6 +85,15 @@ export async function executePayPalReturnSync(
     });
 
     const data = await res.json().catch(() => ({}));
+    if (res.status === 202 || data?.pending) {
+      return {
+        status: 'pending',
+        message:
+          (typeof data?.error === 'string' && data.error) ||
+          'PayPal subscription approval is still finalizing; please retry in a moment.',
+      };
+    }
+
     if (!res.ok || !data?.success) {
       return {
         status: 'error',
@@ -136,7 +145,7 @@ export default function PaypalReturnSync({
   });
 
   const [dismissed, setDismissed] = useState(false);
-  const [syncState, setSyncState] = useState<'idle' | 'loading' | 'success' | 'error'>(
+  const [syncState, setSyncState] = useState<'idle' | 'loading' | 'pending' | 'success' | 'error'>(
     action.type === 'capture' || action.type === 'subscription' ? 'loading' : 'idle'
   );
   const [message, setMessage] = useState<string | null>(
@@ -148,6 +157,30 @@ export default function PaypalReturnSync({
           ? 'Confirming your PayPal subscription...'
           : null
   );
+
+  function triggerSync(currentAction: PayPalReturnAction) {
+    setDismissed(false);
+    setSyncState('loading');
+    setMessage(
+      currentAction.type === 'capture'
+        ? 'Verifying your PayPal payment...'
+        : 'Confirming your PayPal subscription...'
+    );
+
+    void executePayPalReturnSync(currentAction).then((result) => {
+      if (result.status === 'success') {
+        setSyncState('success');
+        setMessage(result.message);
+        router.refresh();
+      } else if (result.status === 'pending') {
+        setSyncState('pending');
+        setMessage(result.message);
+      } else if (result.status === 'error') {
+        setSyncState('error');
+        setMessage(result.message);
+      }
+    });
+  }
 
   useEffect(() => {
     const currentAction = resolvePayPalReturnAction({
@@ -171,24 +204,7 @@ export default function PaypalReturnSync({
     }
     lastTriggeredKeyRef.current = actionKey;
 
-    setDismissed(false);
-    setSyncState('loading');
-    setMessage(
-      currentAction.type === 'capture'
-        ? 'Verifying your PayPal payment...'
-        : 'Confirming your PayPal subscription...'
-    );
-
-    void executePayPalReturnSync(currentAction).then((result) => {
-      if (result.status === 'success') {
-        setSyncState('success');
-        setMessage(result.message);
-        router.refresh();
-      } else if (result.status === 'error') {
-        setSyncState('error');
-        setMessage(result.message);
-      }
-    });
+    triggerSync(currentAction);
   }, [mode, intentId, token, subscriptionId, returnStatus, router]);
 
   if (dismissed) {
@@ -231,6 +247,38 @@ export default function PaypalReturnSync({
       >
         <Loader2 className="w-5 h-5 text-brand-caribbeanTeal animate-spin shrink-0" />
         <span className="font-semibold">{message}</span>
+      </div>
+    );
+  }
+
+  if (syncState === 'pending') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="rounded-2xl bg-brand-dusk/90 border border-brand-goldenHour/40 px-4 py-3 text-sm text-brand-sandstone flex items-center justify-between gap-3 shadow-lg"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <Info className="w-5 h-5 text-brand-goldenHour shrink-0" />
+          <span className="font-medium">{message}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => triggerSync(action)}
+            className="min-h-[44px] px-3 rounded-xl bg-brand-goldenHour/15 border border-brand-goldenHour/40 text-xs font-bold text-brand-goldenHour hover:bg-brand-goldenHour/25 transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissed(true)}
+            aria-label="Dismiss PayPal pending notice"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-xl text-xs font-bold text-brand-sandstone/70 hover:bg-white/5 transition-colors flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     );
   }

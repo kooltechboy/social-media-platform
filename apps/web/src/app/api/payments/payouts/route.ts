@@ -211,6 +211,12 @@ export async function POST(request: NextRequest) {
     }
 
     if (payoutError || !payoutRecord) {
+      if (payoutTx?.id) {
+        await supabase
+          .from('payment_transactions')
+          .update({ status: 'FAILED', updated_at: new Date().toISOString() })
+          .eq('id', payoutTx.id);
+      }
       console.error('[payouts] Payout record insertion failed:', payoutError);
       return NextResponse.json(
         { error: payoutError?.message || 'Failed to persist payout record' },

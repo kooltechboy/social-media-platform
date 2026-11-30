@@ -29,7 +29,7 @@ import {
   createSupabaseServerClient,
   getCurrentUser,
 } from "../../lib/supabase/server";
-import { Money, getCreatorLaunchMessaging } from "@caribbean/payments";
+import { Money, getCreatorLaunchMessaging, sumLedgerMinorUnits } from "@caribbean/payments";
 import { isSubscriptionActive } from "@caribbean/creator";
 import BecomeCreatorClientButton from "../../components/become-creator-button";
 import ContextualHelpButton from "../../components/help/contextual-help-button";
@@ -105,7 +105,7 @@ export default async function CreatorHubPage() {
       .eq("creator_account_id", account.id),
     supabase
       .from("ledger_accounts")
-      .select("id, balance, balance_minor, currency")
+      .select("id, currency")
       .eq("owner_id", user.id)
       .eq("account_type", "creator_pending")
       .maybeSingle(),
@@ -152,10 +152,14 @@ export default async function CreatorHubPage() {
     (podcastsCountResult.count ?? 0) +
     (livestreamsCountResult.count ?? 0);
 
-  const pendingBalanceMinor =
-    typeof ledgerAccount?.balance_minor === "number"
-      ? ledgerAccount.balance_minor
-      : Math.round(Number(ledgerAccount?.balance || 0) * 100);
+  let pendingBalanceMinor = 0;
+  if (ledgerAccount?.id) {
+    const { data: ledgerEntries } = await supabase
+      .from("ledger_entries")
+      .select("amount, entry_type")
+      .eq("account_id", ledgerAccount.id);
+    pendingBalanceMinor = Math.max(0, sumLedgerMinorUnits(ledgerEntries ?? []));
+  }
   const currency = ledgerAccount?.currency || "USD";
   const creatorLaunch = getCreatorLaunchMessaging();
 

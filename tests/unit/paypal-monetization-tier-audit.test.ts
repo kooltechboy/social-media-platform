@@ -638,6 +638,7 @@ describe('Sub-Project 3 Task 2 — Hardened Checkout, Subscription Confirmation,
 
       const commUpserts: any[] = [];
       const bizUpserts: any[] = [];
+      const intentInserts: any[] = [];
       let lastInsertedTx: any = null;
 
       const mockSupabase = {
@@ -677,6 +678,20 @@ describe('Sub-Project 3 Task 2 — Hardened Checkout, Subscription Confirmation,
                   }),
                 }),
               }),
+            };
+          }
+          if (table === 'payment_intents') {
+            return {
+              insert: async (payload: any) => {
+                intentInserts.push(payload);
+                return { error: null };
+              },
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+              update: () => ({ eq: async () => ({ error: null }) }),
             };
           }
           if (table === 'commercial_subscriptions') {
@@ -781,7 +796,9 @@ describe('Sub-Project 3 Task 2 — Hardened Checkout, Subscription Confirmation,
       expect(initRes.status).toBe(200);
       const initBody = await initRes.json();
       expect(initBody.providerSubscriptionId).toBe('I-PP-SUB-999');
-      expect(commUpserts[0].status).toBe('trialing');
+      expect(commUpserts).toHaveLength(0);
+      expect(intentInserts[0].status).toBe('requires_action');
+      expect(intentInserts[0].idempotency_key).toBe('sub_init_I-PP-SUB-999');
       expect(fetchSpy).toHaveBeenNthCalledWith(
         2,
         'https://api-m.sandbox.paypal.com/v1/billing/subscriptions',
@@ -798,7 +815,9 @@ describe('Sub-Project 3 Task 2 — Hardened Checkout, Subscription Confirmation,
       const confBody = await confRes.json();
       expect(confBody.success).toBe(true);
       expect(confBody.status).toBe('active');
-      expect(commUpserts[1].status).toBe('active');
+      expect(commUpserts[0].status).toBe('active');
+      expect(commUpserts[0].target_type).toBe('business');
+      expect(commUpserts[0].target_id).toBe('biz-111');
       expect(bizUpserts[0].plan_id).toBe('seller_pro');
       expect(bizUpserts[0].business_id).toBe('biz-111');
     });
@@ -2586,6 +2605,986 @@ describe('Sub-Project 3 Task 3 — PayPal Return Sync UI, Self-Serve Upgrade Dra
       expect(mobileSrc).toContain('PayPal, verified Caribbean processors (WiPay, CX Pay)');
       expect(mobileSrc).toContain('Apple In-App Purchase / Google Play Billing');
     });
+  });
+});
+
+describe('Sub-Project 3 Task 4 — Final Whole-Branch Audit Regression Suite (Findings #1–#10)', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.doUnmock('next/server');
+    vi.doUnmock('next/cache');
+    vi.doUnmock('../../apps/web/src/lib/supabase/server');
+    vi.restoreAllMocks();
+  });
+
+  it('Finding #1: skips double period extension & double ledger credit on initial PAYMENT.SALE.COMPLETED within 20h of sub_act_<id>, while allowing >=20h renewals', async () => {
+    process.env.PAYPAL_CLIENT_ID = 'pp_id';
+    process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+    process.env.PAYPAL_WEBHOOK_ID = 'WH_ID_123';
+
+    const commUpdates: any[] = [];
+    const recordedTxs: any[] = [];
+    const recentActIso = new Date(Date.now() - 60 * 1000).toISOString(); // 1 min ago
+
+    const buildMockDb = (actCreatedAt: string) => ({
+      from: (table: string) => {
+        if (table === 'payment_webhooks') {
+          return {
+            insert: async () => ({ error: null }),
+            update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+          };
+        }
+        if (table === 'commercial_subscriptions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'comm-1',
+                    subscriber_id: 'user-111',
+                    target_type: 'creator',
+                    target_id: 'user-111',
+                    tier_id: 'creator_plus',
+                    billing_interval: 'monthly',
+                    price_minor: 999,
+                    currency: 'USD',
+                    current_period_start: actCreatedAt,
+                    current_period_end: new Date(new Date(actCreatedAt).getTime() + 30 * 86400000).toISOString(),
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+            update: (payload: any) => {
+              commUpdates.push(payload);
+              return { eq: async () => ({ error: null }) };
+            },
+          };
+        }
+        if (table === 'subscriptions') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+          };
+        }
+        if (table === 'payment_transactions') {
+          return {
+            select: () => ({
+              eq: (_col: string, key: string) => ({
+                maybeSingle: async () =>
+                  key === 'sub_act_I-PP-INIT-1'
+                    ? { data: { id: 'tx-act-1', created_at: actCreatedAt }, error: null }
+                    : { data: null, error: null },
+                single: async () => ({ data: recordedTxs[0], error: null }),
+              }),
+            }),
+            insert: (payload: any) => ({
+              select: () => ({
+                single: async () => {
+                  const row = { id: 'tx-ren-2', ...payload };
+                  recordedTxs.push(row);
+                  return { data: row, error: null };
+                },
+              }),
+            }),
+            update: () => ({
+              eq: () => ({
+                select: () => ({
+                  single: async () => ({ data: { ...recordedTxs[0], status: 'COMPLETED' }, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        return { insert: async () => ({ error: null }) };
+      },
+      rpc: async (_fn: string, args: any) => ({
+        data: `ledger-${args?.p_account_type || 'acc'}`,
+        error: null,
+      }),
+    });
+
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      createServiceSupabaseClient: async () => buildMockDb(recentActIso),
+    }));
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ verification_status: 'SUCCESS' }) } as Response);
+
+    const { POST } = await import('../../apps/web/src/app/api/payments/webhooks/[provider]/route');
+    const initialSaleRes = await POST(
+      new Request('http://localhost/api/payments/webhooks/paypal', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'paypal-auth-algo': 'SHA256withRSA',
+          'paypal-cert-url': 'https://api.sandbox.paypal.com/cert.pem',
+          'paypal-transmission-id': 'trans_init',
+          'paypal-transmission-sig': 'valid_sig',
+          'paypal-transmission-time': '2026-11-29T20:00:00Z',
+        },
+        body: JSON.stringify({
+          id: 'WH-SALE-INIT-1',
+          event_type: 'PAYMENT.SALE.COMPLETED',
+          resource: {
+            id: 'SALE_INIT_1',
+            billing_agreement_id: 'I-PP-INIT-1',
+            create_time: new Date().toISOString(),
+            amount: { total: '9.99', currency: 'USD' },
+          },
+        }),
+      }) as never,
+      { params: Promise.resolve({ provider: 'paypal' }) }
+    );
+
+    expect(initialSaleRes.status).toBe(200);
+    expect(commUpdates).toHaveLength(0);
+    expect(recordedTxs).toHaveLength(0);
+
+    // Real recurring renewal >= 20h later SHOULD extend and record
+    vi.resetModules();
+    const oldActIso = new Date(Date.now() - 30 * 86400000).toISOString();
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      createServiceSupabaseClient: async () => buildMockDb(oldActIso),
+    }));
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ verification_status: 'SUCCESS' }) } as Response);
+
+    const { POST: postRenewal } = await import('../../apps/web/src/app/api/payments/webhooks/[provider]/route');
+    const renewalRes = await postRenewal(
+      new Request('http://localhost/api/payments/webhooks/paypal', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'paypal-auth-algo': 'SHA256withRSA',
+          'paypal-cert-url': 'https://api.sandbox.paypal.com/cert.pem',
+          'paypal-transmission-id': 'trans_ren',
+          'paypal-transmission-sig': 'valid_sig',
+          'paypal-transmission-time': '2026-12-29T20:00:00Z',
+        },
+        body: JSON.stringify({
+          id: 'WH-SALE-REN-2',
+          event_type: 'PAYMENT.SALE.COMPLETED',
+          resource: {
+            id: 'SALE_REN_2',
+            billing_agreement_id: 'I-PP-INIT-1',
+            create_time: new Date().toISOString(),
+            amount: { total: '9.99', currency: 'USD' },
+          },
+        }),
+      }) as never,
+      { params: Promise.resolve({ provider: 'paypal' }) }
+    );
+
+    expect(renewalRes.status).toBe(200);
+    expect(commUpdates).toHaveLength(1);
+    expect(recordedTxs).toHaveLength(1);
+    expect(recordedTxs[0].idempotency_key).toBe('sub_sale_SALE_REN_2');
+  });
+
+  it('Findings #2 & #8: avoids pre-approval trialing clobber, keys multi-business commercial_subscriptions cleanly, and scopes merchant page query', async () => {
+    process.env.PAYPAL_CLIENT_ID = 'pp_id';
+    process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+
+    const commUpserts: any[] = [];
+    const intentInserts: any[] = [];
+    const bizUpdates: Array<{ businessId: string; payload: any }> = [];
+    let lastTx: any = null;
+
+    const mockDb = {
+      from: (table: string) => {
+        if (table === 'monetization_tier_configs') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'seller_pro',
+                    account_category: 'merchant',
+                    price_minor_monthly: 1499,
+                    price_minor_annual: 14990,
+                    currency: 'USD',
+                    is_active: true,
+                    paypal_plan_id: 'P-8HW87778RJ695940XNKUOD7Y',
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'businesses') {
+          return {
+            select: () => ({
+              eq: (_col: string, val: string) => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { id: val, owner_id: 'user-multi' }, error: null }),
+                }),
+                maybeSingle: async () => ({
+                  data: { id: val === 'biz-two-slug' ? 'biz-222' : 'biz-111', owner_id: 'user-multi' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'payment_intents') {
+          return {
+            insert: async (payload: any) => {
+              intentInserts.push(payload);
+              return { error: null };
+            },
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'pi-sub-init-1',
+                    payer_id: 'user-multi',
+                    tier_id: 'seller_pro',
+                    reference_id: 'biz-222',
+                    metadata: {
+                      subscriptionFlow: 'paypal_billing',
+                      tierId: 'seller_pro',
+                      businessId: 'biz-222',
+                      billingInterval: 'monthly',
+                      targetType: 'business',
+                      targetId: 'biz-222',
+                    },
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+            update: () => ({ eq: async () => ({ error: null }) }),
+          };
+        }
+        if (table === 'commercial_subscriptions') {
+          return {
+            select: () => ({
+              eq: (_col: string, val: string) => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: val,
+                      subscriber_id: 'user-multi',
+                      target_type: 'business',
+                      target_id: 'biz-222',
+                      tier_id: 'seller_pro',
+                      payment_provider: 'paypal',
+                      provider_subscription_id: 'I-MULTI-BIZ-2',
+                    },
+                    error: null,
+                  }),
+                }),
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+            upsert: async (payload: any) => {
+              commUpserts.push(payload);
+              return { error: null };
+            },
+            update: () => ({ eq: async () => ({ error: null }) }),
+          };
+        }
+        if (table === 'business_subscriptions') {
+          return {
+            upsert: async (payload: any) => {
+              bizUpdates.push({ businessId: payload.business_id, payload });
+              return { error: null };
+            },
+            update: (payload: any) => ({
+              eq: async (_col: string, bizId: string) => {
+                bizUpdates.push({ businessId: bizId, payload });
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === 'subscriptions') {
+          return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+        }
+        if (table === 'payment_transactions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+                single: async () => ({ data: lastTx, error: null }),
+              }),
+            }),
+            insert: (payload: any) => ({
+              select: () => ({
+                single: async () => {
+                  lastTx = { id: 'tx-multi-1', ...payload };
+                  return { data: lastTx, error: null };
+                },
+              }),
+            }),
+            update: () => ({
+              eq: () => ({
+                select: () => ({
+                  single: async () => ({ data: { ...lastTx, status: 'COMPLETED' }, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        return { insert: async () => ({ error: null }) };
+      },
+      rpc: async (_fn: string, args: any) => ({
+        data: `ledger-${args?.p_account_type || 'acc'}`,
+        error: null,
+      }),
+    };
+
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => ({ id: 'user-multi', email: 'multi@tukubi.com' }),
+      createServiceSupabaseClient: async () => mockDb,
+    }));
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'I-MULTI-BIZ-2',
+          status: 'APPROVAL_PENDING',
+          links: [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA_2' }],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'I-MULTI-BIZ-2',
+          status: 'ACTIVE',
+          plan_id: 'P-8HW87778RJ695940XNKUOD7Y',
+          custom_id: '', // forces ownership check via payment_intents fallback
+        }),
+      } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) } as Response);
+
+    const { POST: initSub, DELETE: cancelSub } = await import(
+      '../../apps/web/src/app/api/payments/subscriptions/route'
+    );
+    const initRes = await initSub({
+      json: async () => ({ tierId: 'seller_pro', businessSlug: 'biz-two-slug' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/subscriptions'),
+    } as any);
+    expect(initRes.status).toBe(200);
+    // Must NOT upsert commercial_subscriptions before PayPal approval
+    expect(commUpserts).toHaveLength(0);
+    expect(intentInserts[0]).toMatchObject({
+      status: 'requires_action',
+      selected_provider: 'paypal',
+      provider_transaction_id: 'I-MULTI-BIZ-2',
+      idempotency_key: 'sub_init_I-MULTI-BIZ-2',
+      metadata: expect.objectContaining({
+        targetType: 'business',
+        targetId: 'biz-222',
+        businessId: 'biz-222',
+      }),
+    });
+
+    // Confirm uses payment_intents fallback ownership & keys commercial_subscriptions to business
+    const { POST: confirmSub } = await import(
+      '../../apps/web/src/app/api/payments/subscriptions/confirm/route'
+    );
+    const confRes = await confirmSub({
+      json: async () => ({ subscriptionId: 'I-MULTI-BIZ-2' }),
+    } as any);
+    expect(confRes.status).toBe(200);
+    expect(commUpserts[0]).toMatchObject({
+      target_type: 'business',
+      target_id: 'biz-222',
+      status: 'active',
+    });
+    expect(bizUpdates[0].businessId).toBe('biz-222');
+
+    // DELETE resolves exact target_id (biz-222) rather than first-created business
+    const delRes = await cancelSub({
+      json: async () => ({ subscriptionId: 'comm-biz-2' }),
+    } as any);
+    expect(delRes.status).toBe(200);
+    expect(bizUpdates[1].businessId).toBe('biz-222');
+    expect(bizUpdates[1].payload.status).toBe('cancelled');
+
+    const merchantPageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/financial-center/merchant/page.tsx'),
+      'utf8'
+    );
+    expect(merchantPageSrc).toContain(".eq('business_id', business.id)");
+  });
+
+  it('Finding #3: migration 00125 explicitly repairs subscriptions_billing_source_check outside DO exception swallowing', () => {
+    const sql = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/migrations/00125_paypal_monetization_and_tier_hardening.sql'),
+      'utf8'
+    );
+    expect(sql).toContain('DROP CONSTRAINT IF EXISTS subscriptions_billing_source_check');
+    expect(sql).toContain(
+      "ADD CONSTRAINT subscriptions_billing_source_check"
+    );
+    expect(sql).toContain("CHECK (billing_source IN ('user_wallet', 'stripe', 'paypal', 'apple_iap', 'google_play', 'card'))");
+  });
+
+  it('Finding #4: creates real pending_payment orders for product checkout, merges intentId into returnUrl, supports creatorHandle tips, and wires tip/unified modals to PayPal', async () => {
+    process.env.PAYPAL_CLIENT_ID = 'pp_cid';
+    process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+
+    const { validatePayPalRedirectUrl } = await import(
+      '../../apps/web/src/lib/payments/client-subscription-checkout'
+    );
+    expect(validatePayPalRedirectUrl('https://www.paypal.com/checkoutnow?token=ORD_1')).toBe(
+      'https://www.paypal.com/checkoutnow?token=ORD_1'
+    );
+    expect(validatePayPalRedirectUrl('https://evil.example/phish')).toBeNull();
+
+    const tipModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/creator-tip-modal.tsx'),
+      'utf8'
+    );
+    expect(tipModalSrc).toContain('/api/payments/checkout');
+    expect(tipModalSrc).toContain('validatePayPalRedirectUrl');
+    expect(tipModalSrc).toContain('Settled securely via PayPal with transparent creator tier commissions.');
+    expect(tipModalSrc).not.toContain('tipCreatorAction(');
+
+    const unifiedModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/unified-checkout-modal.tsx'),
+      'utf8'
+    );
+    expect(unifiedModalSrc).toContain('validatePayPalRedirectUrl');
+    expect(unifiedModalSrc).not.toContain('processingFeeMinor');
+    expect(unifiedModalSrc).not.toContain("setSelectedMethod('card')");
+
+    const insertedOrders: any[] = [];
+    const insertedItems: any[] = [];
+    const insertedIntents: any[] = [];
+    const mockDb = {
+      from: (table: string) => {
+        if (table === 'products') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'prod-uuid-1',
+                    title: 'Island Spice Box',
+                    price_minor: 2500,
+                    currency: 'USD',
+                    product_kind: 'physical',
+                    seller_id: 'seller-uuid-1',
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'profiles') {
+          return {
+            select: () => ({
+              ilike: () => ({
+                maybeSingle: async () => ({ data: { id: 'creator-by-handle' }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === 'orders') {
+          return {
+            insert: (payload: any) => {
+              insertedOrders.push(payload);
+              return {
+                select: () => ({
+                  single: async () => ({ data: { id: '99999999-9999-4999-8999-999999999999', ...payload }, error: null }),
+                }),
+              };
+            },
+            delete: () => ({ eq: async () => ({ error: null }) }),
+          };
+        }
+        if (table === 'order_items') {
+          return {
+            insert: async (payload: any) => {
+              insertedItems.push(payload);
+              return { error: null };
+            },
+          };
+        }
+        if (table === 'payment_intents') {
+          return {
+            insert: (payload: any) => {
+              insertedIntents.push(payload);
+              return {
+                select: () => ({
+                  single: async () => ({ data: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ...payload }, error: null }),
+                }),
+              };
+            },
+            update: () => ({ eq: async () => ({ error: null }) }),
+          };
+        }
+        return {};
+      },
+    };
+
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => ({ id: 'buyer-1', email: 'buyer@tukubi.com' }),
+      createServiceSupabaseClient: async () => mockDb,
+    }));
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'ORD_MKT_1',
+          status: 'CREATED',
+          links: [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/checkoutnow?token=ORD_MKT_1' }],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'ORD_TIP_1',
+          status: 'CREATED',
+          links: [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/checkoutnow?token=ORD_TIP_1' }],
+        }),
+      } as Response);
+
+    const { POST } = await import('../../apps/web/src/app/api/payments/checkout/route');
+    const orderRes = await POST({
+      json: async () => ({
+        productId: 'prod-uuid-1',
+        quantity: 2,
+        returnUrl: 'https://tukubi.com/financial-center/transactions?status=success',
+      }),
+      nextUrl: new URL('https://tukubi.com/api/payments/checkout'),
+    } as any);
+
+    const orderJson = await orderRes.json();
+    expect(orderRes.status).toBe(200);
+    expect(insertedOrders[0]).toMatchObject({
+      buyer_id: 'buyer-1',
+      status: 'pending_payment',
+      subtotal_minor: 5000,
+      total_minor: 5000,
+    });
+    expect(insertedItems[0]).toMatchObject({
+      order_id: '99999999-9999-4999-8999-999999999999',
+      product_id: 'prod-uuid-1',
+      quantity: 2,
+      line_total_minor: 5000,
+    });
+    expect(insertedIntents[0]).toMatchObject({
+      reference_type: 'order',
+      reference_id: '99999999-9999-4999-8999-999999999999',
+    });
+    // Ensure intentId was merged into caller-provided returnUrl sent to PayPal
+    expect(String((fetchSpy.mock.calls[1][1] as RequestInit).body)).toContain(
+      `intentId=${orderJson.intentId}`
+    );
+
+    const tipHandleRes = await POST({
+      json: async () => ({
+        productType: 'creator_tip',
+        creatorHandle: '@soca_queen',
+        tipAmountMinor: 1000,
+      }),
+      nextUrl: new URL('https://tukubi.com/api/payments/checkout'),
+    } as any);
+    expect(tipHandleRes.status).toBe(200);
+    expect(insertedIntents[1].creator_id).toBe('creator-by-handle');
+  });
+
+  it('Finding #5: fails closed 401 on unauthenticated paypal/capture, rejects cross-origin returnUrl, and mounts PaypalReturnSync on /financial-center', async () => {
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => null,
+      createServiceSupabaseClient: async () => ({}),
+    }));
+
+    const { POST: capturePost } = await import('../../apps/web/src/app/api/payments/paypal/capture/route');
+    const unauthRes = await capturePost({
+      json: async () => ({ token: 'ORD_1', intentId: 'intent_1' }),
+    } as any);
+    expect(unauthRes.status).toBe(401);
+
+    const { sanitizeReturnUrl } = await import('../../apps/web/src/lib/payments/return-url');
+    expect(
+      sanitizeReturnUrl(
+        'https://evil.example/steal',
+        'https://tukubi.com/financial-center/transactions?status=success',
+        'https://tukubi.com'
+      )
+    ).toBe('https://tukubi.com/financial-center/transactions?status=success');
+    expect(
+      sanitizeReturnUrl(
+        'https://tukubi.com/financial-center/transactions?status=success',
+        'https://tukubi.com/fallback',
+        'https://tukubi.com'
+      )
+    ).toBe('https://tukubi.com/financial-center/transactions?status=success');
+
+    const fcPageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/financial-center/page.tsx'),
+      'utf8'
+    );
+    expect(fcPageSrc).toContain('PaypalReturnSync');
+    expect(fcPageSrc).toContain('searchParams');
+  });
+
+  it('Finding #6 & #7: rejects unconfigured annual interval, inactive tiers/plans, $0 tiers, and cancels PayPal on business_free downgrade', async () => {
+    process.env.PAYPAL_CLIENT_ID = 'pp_cid';
+    process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+
+    let activeState = true;
+    let monthlyPrice = 1499;
+    const commUpdates: any[] = [];
+    const bizUpserts: any[] = [];
+
+    const mockDb = {
+      from: (table: string) => {
+        if (table === 'monetization_tier_configs') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'seller_pro',
+                    account_category: 'merchant',
+                    price_minor_monthly: monthlyPrice,
+                    price_minor_annual: 14990,
+                    currency: 'USD',
+                    is_active: activeState,
+                    paypal_plan_id: 'P-8HW87778RJ695940XNKUOD7Y',
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'creator_subscription_plans') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'plan-inactive',
+                    creator_id: 'creator-1',
+                    name: 'Paused',
+                    price_minor: 500,
+                    currency: 'USD',
+                    is_active: false,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'businesses') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { id: 'biz-1', owner_id: 'user-1' }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === 'commercial_subscriptions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: () => ({
+                  in: async () => ({
+                    data: [
+                      {
+                        id: 'comm-active-1',
+                        target_type: 'business',
+                        target_id: 'biz-1',
+                        provider_subscription_id: 'I-CANCEL-FREE',
+                        payment_provider: 'paypal',
+                        status: 'active',
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+            update: (payload: any) => {
+              commUpdates.push(payload);
+              return { eq: async () => ({ error: null }) };
+            },
+          };
+        }
+        if (table === 'business_subscriptions') {
+          return {
+            upsert: async (payload: any) => {
+              bizUpserts.push(payload);
+              return { error: null };
+            },
+          };
+        }
+        return {};
+      },
+    };
+
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => ({ id: 'user-1', email: 'u@tukubi.com' }),
+      createSupabaseServerClient: async () => mockDb,
+      createServiceSupabaseClient: async () => mockDb,
+    }));
+
+    const { POST: subPost } = await import('../../apps/web/src/app/api/payments/subscriptions/route');
+    const { POST: chkPost } = await import('../../apps/web/src/app/api/payments/checkout/route');
+
+    // Annual without configured annual plan ID -> 400
+    const annualRes = await subPost({
+      json: async () => ({ tierId: 'seller_pro', billingInterval: 'annual' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/subscriptions'),
+    } as any);
+    expect(annualRes.status).toBe(400);
+
+    // $0 tier -> 400
+    monthlyPrice = 0;
+    const freeRes = await subPost({
+      json: async () => ({ tierId: 'seller_pro', billingInterval: 'monthly' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/subscriptions'),
+    } as any);
+    expect(freeRes.status).toBe(400);
+    monthlyPrice = 1499;
+
+    // Inactive tier -> 400 in both subscriptions and checkout
+    activeState = false;
+    const inactiveSubRes = await subPost({
+      json: async () => ({ tierId: 'seller_pro' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/subscriptions'),
+    } as any);
+    expect(inactiveSubRes.status).toBe(400);
+
+    const inactiveChkTier = await chkPost({
+      json: async () => ({ tierId: 'seller_pro' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/checkout'),
+    } as any);
+    expect(inactiveChkTier.status).toBe(400);
+
+    // Inactive creator plan -> 400 in both
+    const inactiveSubPlan = await subPost({
+      json: async () => ({ planId: 'plan-inactive' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/subscriptions'),
+    } as any);
+    expect(inactiveSubPlan.status).toBe(400);
+
+    const inactiveChkPlan = await chkPost({
+      json: async () => ({ planId: 'plan-inactive' }),
+      nextUrl: new URL('https://tukubi.com/api/payments/checkout'),
+    } as any);
+    expect(inactiveChkPlan.status).toBe(400);
+
+    // Downgrade to business_free cancels active PayPal subscription
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) } as Response);
+
+    const { upgradeSellerPlanAction } = await import('../../apps/web/src/lib/business/actions');
+    const downgradeRes = await upgradeSellerPlanAction('my-biz', 'business_free');
+    expect(downgradeRes.success).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/v1/billing/subscriptions/I-CANCEL-FREE/cancel'),
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(commUpdates[0]).toMatchObject({ status: 'canceled', cancel_at_period_end: false });
+    expect(bizUpserts[0]).toMatchObject({ business_id: 'biz-1', plan_id: 'business_free' });
+  });
+
+  it('Finding #9: reserves pending payouts in requestCreatorPayoutAction, marks failed payment_transactions on payouts error, and treats APPROVED sub as 202 pending', async () => {
+    process.env.PAYPAL_CLIENT_ID = 'pp_cid';
+    process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+
+    const payoutInserts: any[] = [];
+    const txUpdates: any[] = [];
+    const mockDb = {
+      from: (table: string) => {
+        if (table === 'creator_accounts') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: '33333333-3333-4333-8333-333333333333', profile_id: '22222222-2222-4222-8222-222222222222', kyc_status: 'verified', payout_threshold_minor: 5000 },
+                  error: null,
+                }),
+              }),
+              or: () => ({
+                maybeSingle: async () => ({
+                  data: { id: '33333333-3333-4333-8333-333333333333', profile_id: '22222222-2222-4222-8222-222222222222', kyc_status: 'verified', payout_threshold_minor: 5000 },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'ledger_accounts') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { id: 'la-1', currency: 'USD' }, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'ledger_entries') {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ amount: 12000, entry_type: 'CREDIT' }], error: null }),
+            }),
+          };
+        }
+        if (table === 'payouts') {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: async () => ({ data: [{ amount_minor: 8000 }], error: null }),
+              }),
+            }),
+            insert: (payload: any) => {
+              payoutInserts.push(payload);
+              return {
+                select: () => ({
+                  single: async () => ({ data: null, error: { code: '23514', message: 'constraint fail' } }),
+                }),
+              };
+            },
+          };
+        }
+        if (table === 'payment_transactions') {
+          return {
+            insert: () => ({
+              select: () => ({
+                single: async () => ({ data: { id: 'tx-cleanup-1' }, error: null }),
+              }),
+            }),
+            update: (payload: any) => {
+              txUpdates.push(payload);
+              return { eq: async () => ({ error: null }) };
+            },
+          };
+        }
+        return {};
+      },
+      rpc: async (_fn: string, args: any) => ({
+        data: `ledger-${args?.p_account_type || 'acc'}`,
+        error: null,
+      }),
+    };
+
+    vi.doMock('next/server', () => ({
+      NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+    }));
+    vi.doMock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => ({ id: '22222222-2222-4222-8222-222222222222' }),
+      getStaffUser: async () => ({ id: 'admin-1', role: 'admin' }),
+      createSupabaseServerClient: async () => mockDb,
+      createServiceSupabaseClient: async () => mockDb,
+    }));
+
+    // 12000 available - 8000 already queued = 4000 withdrawable < 5000 threshold -> blocked!
+    const { requestCreatorPayoutAction } = await import(
+      '../../apps/web/src/lib/creator/monetization-actions'
+    );
+    const payoutActionRes = await requestCreatorPayoutAction(new FormData());
+    expect(payoutActionRes.success).toBe(false);
+    expect(payoutActionRes.error).toMatch(/40\.00/);
+    expect(payoutInserts).toHaveLength(0);
+
+    // payouts.insert non-23505 failure marks payment_transactions FAILED
+    const { POST: payoutsPost } = await import('../../apps/web/src/app/api/payments/payouts/route');
+    const payoutsRes = await payoutsPost({
+      json: async () => ({
+        creatorId: '22222222-2222-4222-8222-222222222222',
+        amount: 5000,
+        currency: 'USD',
+      }),
+    } as any);
+    expect(payoutsRes.status).toBe(500);
+    expect(txUpdates.some((u) => u.status === 'FAILED')).toBe(true);
+
+    // confirm/route returns 202 pending on APPROVED without activating
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'I-APPROVED-ONLY', status: 'APPROVED' }),
+      } as Response);
+
+    const { POST: confirmPost } = await import(
+      '../../apps/web/src/app/api/payments/subscriptions/confirm/route'
+    );
+    const confRes = await confirmPost({
+      json: async () => ({ subscriptionId: 'I-APPROVED-ONLY' }),
+    } as any);
+    expect(confRes.status).toBe(202);
+    const confJson = await confRes.json();
+    expect(confJson.pending).toBe(true);
+  });
+
+  it('Finding #10 & Minor: filters system ledger accounts, fixes creator-hub ledger query, and aligns creator cancel status casing', () => {
+    const fcOverviewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/financial-center/page.tsx'),
+      'utf8'
+    );
+    expect(fcOverviewSrc).toContain(".in(\"account_type\", [\"Payments_wallet\", \"creator_pending\"])");
+
+    const fcTxSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/financial-center/transactions/page.tsx'),
+      'utf8'
+    );
+    expect(fcTxSrc).toContain(".in('account_type', ['Payments_wallet', 'creator_pending'])");
+
+    const creatorHubSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/creator-hub/page.tsx'),
+      'utf8'
+    );
+    expect(creatorHubSrc).not.toContain('balance_minor');
+    expect(creatorHubSrc).toContain('sumLedgerMinorUnits');
+
+    const subsMgrSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/financial-center/subscriptions-manager.tsx'),
+      'utf8'
+    );
+    expect(subsMgrSrc).toContain("status: 'cancelled'");
   });
 });
 
