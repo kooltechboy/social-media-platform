@@ -1339,3 +1339,550 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
     });
   });
 });
+
+describe('Sub-Project 4 Task 2 — Self-Serve Verification Actions/Page & Admin Verification Console', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+  });
+
+  describe('1. submitVerificationRequestAction Validation, Ownership & Duplicate Handling', () => {
+    it('rejects unauthenticated callers, invalid evidence URLs, short statements, and invalid categories', async () => {
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => null,
+        getAuthorizedUser: async () => ({ user: null, isLoggedIn: false, isAuthorized: false, role: 'guest' }),
+        createServiceSupabaseClient: async () => null,
+      }));
+
+      const { submitVerificationRequestAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      const unauth = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Award-winning Caribbean filmmaker and festival organizer.',
+        evidenceLinks: ['https://example.com/press'],
+      });
+      expect(unauth.success).toBe(false);
+      expect(unauth.error).toMatch(/sign in/i);
+
+      vi.resetModules();
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-app-1',
+          email: 'maya@tukubi.com',
+          username: 'maya_film',
+          displayName: 'Maya Film',
+        }),
+        getAuthorizedUser: async () => ({ user: null, isLoggedIn: true, isAuthorized: false, role: 'user' }),
+        createServiceSupabaseClient: async () => ({ from: () => ({}) }),
+      }));
+
+      const { submitVerificationRequestAction: authedSubmit } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      // Reject http:// evidence URL
+      const httpRes = await authedSubmit({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Award-winning Caribbean filmmaker and festival organizer.',
+        evidenceLinks: ['http://insecure.example.com/profile'],
+      });
+      expect(httpRes.success).toBe(false);
+      expect(httpRes.error).toMatch(/https/i);
+
+      // Reject javascript: URI
+      const jsRes = await authedSubmit({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Award-winning Caribbean filmmaker and festival organizer.',
+        evidenceLinks: ['javascript:alert(1)'],
+      });
+      expect(jsRes.success).toBe(false);
+      expect(jsRes.error).toMatch(/https/i);
+
+      // Reject > 5 evidence links
+      const tooManyLinks = await authedSubmit({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Award-winning Caribbean filmmaker and festival organizer.',
+        evidenceLinks: [
+          'https://a.com',
+          'https://b.com',
+          'https://c.com',
+          'https://d.com',
+          'https://e.com',
+          'https://f.com',
+        ],
+      });
+      expect(tooManyLinks.success).toBe(false);
+      expect(tooManyLinks.error).toMatch(/5/);
+
+      // Reject short statement
+      const shortStatement = await authedSubmit({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Too short',
+        evidenceLinks: ['https://example.com'],
+      });
+      expect(shortStatement.success).toBe(false);
+      expect(shortStatement.error).toMatch(/20/);
+
+      // Reject invalid category
+      const badCategory = await authedSubmit({
+        targetType: 'profile',
+        category: 'not_a_category' as any,
+        fullLegalName: 'Maya Caribbean',
+        statement: 'Award-winning Caribbean filmmaker and festival organizer.',
+        evidenceLinks: ['https://example.com'],
+      });
+      expect(badCategory.success).toBe(false);
+      expect(badCategory.error).toMatch(/category/i);
+    });
+
+    it('enforces profile standing, business ownership, duplicate 23505 handling, and inserts valid pending request', async () => {
+      const insertedRows: any[] = [];
+      let profileRow: any = {
+        id: 'u-app-2',
+        username: 'kingston_sounds',
+        display_name: 'Kingston Sounds',
+        status: 'active',
+        is_verified: false,
+        is_official: false,
+      };
+      let businessRow: any = {
+        id: 'biz-owned-1',
+        owner_id: 'u-app-2',
+        deleted_at: null,
+        is_verified: false,
+      };
+      let simulateDuplicate = false;
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === 'businesses') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: businessRow, error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === 'verification_requests') {
+            return {
+              insert: (payload: any) => {
+                if (simulateDuplicate) {
+                  return Promise.resolve({
+                    data: null,
+                    error: { code: '23505', message: 'duplicate key value' },
+                  });
+                }
+                insertedRows.push(payload);
+                return Promise.resolve({ data: { id: 'req-1', ...payload }, error: null });
+              },
+            };
+          }
+          return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+        },
+      };
+
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-app-2',
+          email: 'sounds@tukubi.com',
+          username: 'kingston_sounds',
+          displayName: 'Kingston Sounds',
+        }),
+        getAuthorizedUser: async () => ({ user: null, isLoggedIn: true, isAuthorized: false, role: 'user' }),
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+
+      const { submitVerificationRequestAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      // 1. Valid profile submission succeeds
+      const okProfile = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Devon Campbell',
+        statement: 'Caribbean music producer featured across Jamaica and Trinidad radio.',
+        evidenceLinks: ['https://caribpress.com/devon', '  '],
+      });
+      expect(okProfile.success).toBe(true);
+      expect(insertedRows).toHaveLength(1);
+      expect(insertedRows[0]).toMatchObject({
+        requester_id: 'u-app-2',
+        target_type: 'profile',
+        target_id: 'u-app-2',
+        category: 'creator',
+        full_legal_name: 'Devon Campbell',
+        evidence_links: ['https://caribpress.com/devon'],
+        status: 'pending',
+        trigger_reason: 'applicant_request',
+      });
+
+      // 2. Duplicate 23505 handled gracefully
+      simulateDuplicate = true;
+      const dupRes = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Devon Campbell',
+        statement: 'Caribbean music producer featured across Jamaica and Trinidad radio.',
+        evidenceLinks: ['https://caribpress.com/devon'],
+      });
+      expect(dupRes.success).toBe(false);
+      expect(dupRes.error).toMatch(/already have a pending/i);
+      simulateDuplicate = false;
+
+      // 3. Business ownership enforced
+      businessRow = { id: 'biz-other', owner_id: 'someone-else', deleted_at: null, is_verified: false };
+      const notOwner = await submitVerificationRequestAction({
+        targetType: 'business',
+        businessId: 'biz-other',
+        category: 'business',
+        fullLegalName: 'Someone Else Ltd',
+        statement: 'Registered business entity operating across the Caribbean region.',
+        evidenceLinks: ['https://company.example.com'],
+      });
+      expect(notOwner.success).toBe(false);
+      expect(notOwner.error).toMatch(/own|not found/i);
+
+      // 4. Valid business submission succeeds
+      businessRow = { id: 'biz-owned-1', owner_id: 'u-app-2', deleted_at: null, is_verified: false };
+      const okBiz = await submitVerificationRequestAction({
+        targetType: 'business',
+        businessId: 'biz-owned-1',
+        category: 'business',
+        fullLegalName: 'Kingston Sounds Ltd.',
+        statement: 'Registered Caribbean record label and live events studio in Kingston.',
+        evidenceLinks: ['https://kingstonsounds.example.com'],
+      });
+      expect(okBiz.success).toBe(true);
+      expect(insertedRows[1]).toMatchObject({
+        target_type: 'business',
+        target_id: 'biz-owned-1',
+      });
+
+      // 5. Suspended or already-verified profile rejected
+      profileRow = { ...profileRow, status: 'suspended' };
+      const suspRes = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Devon Campbell',
+        statement: 'Caribbean music producer featured across Jamaica and Trinidad radio.',
+        evidenceLinks: [],
+      });
+      expect(suspRes.success).toBe(false);
+
+      profileRow = { ...profileRow, status: 'active', is_verified: true };
+      const alreadyVerified = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Devon Campbell',
+        statement: 'Caribbean music producer featured across Jamaica and Trinidad radio.',
+        evidenceLinks: [],
+      });
+      expect(alreadyVerified.success).toBe(false);
+      expect(alreadyVerified.error).toMatch(/already verified/i);
+    });
+  });
+
+  describe('2. Admin RBAC, Request Review State Machine & Direct Grant/Revoke Actions', () => {
+    it('fails closed on non-admin callers for reviewVerificationRequestAction and adminSetBlueStarStatusAction', async () => {
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({ id: 'u-regular', username: 'regular', displayName: 'Regular', email: 'r@t.com' }),
+        getAuthorizedUser: async () => ({
+          user: { id: 'u-regular', username: 'regular', displayName: 'Regular', email: 'r@t.com', role: 'user' },
+          isLoggedIn: true,
+          isAuthorized: false,
+          role: 'user',
+        }),
+        createServiceSupabaseClient: async () => ({ from: () => ({}) }),
+      }));
+
+      const { reviewVerificationRequestAction, adminSetBlueStarStatusAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      const revForbidden = await reviewVerificationRequestAction({
+        requestId: 'req-1',
+        decision: 'approved',
+        decisionNote: 'Looks good',
+      });
+      expect(revForbidden.success).toBe(false);
+      expect(revForbidden.error).toMatch(/Forbidden/i);
+
+      const directForbidden = await adminSetBlueStarStatusAction({
+        targetType: 'profile',
+        targetId: 'u-target',
+        grant: true,
+        reason: 'Manual verification',
+      });
+      expect(directForbidden.success).toBe(false);
+      expect(directForbidden.error).toMatch(/Forbidden/i);
+    });
+
+    it('approves, rejects with mandatory note, enforces state transitions, and revokes cleanly via blue-star-service', async () => {
+      let profileRow: any = {
+        id: 'u-applicant',
+        status: 'active',
+        is_verified: false,
+        is_official: false,
+        verification_source: 'none',
+        verification_category: null,
+      };
+      let reqRow: any = {
+        id: 'req-100',
+        requester_id: 'u-applicant',
+        target_type: 'profile',
+        target_id: 'u-applicant',
+        category: 'journalist_media',
+        status: 'pending',
+        trigger_reason: 'applicant_request',
+      };
+      const auditLogs: any[] = [];
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'verification_requests') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: reqRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  reqRow = { ...reqRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  profileRow = { ...profileRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return { update: () => ({ eq: async () => ({ error: null }) }) };
+          }
+          if (table === 'audit_logs') {
+            return {
+              insert: async (payload: any) => {
+                auditLogs.push(payload);
+                return { error: null };
+              },
+            };
+          }
+          return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+        },
+      };
+
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({ id: 'admin-1', username: 'admin', displayName: 'Admin', email: 'a@t.com' }),
+        getAuthorizedUser: async () => ({
+          user: { id: 'admin-1', username: 'admin', displayName: 'Admin', email: 'a@t.com', role: 'admin' },
+          isLoggedIn: true,
+          isAuthorized: true,
+          role: 'admin',
+        }),
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+
+      const { reviewVerificationRequestAction, adminSetBlueStarStatusAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      // 1. Reject requires note >= 5 chars
+      const missingNote = await reviewVerificationRequestAction({
+        requestId: 'req-100',
+        decision: 'rejected',
+        decisionNote: 'no',
+      });
+      expect(missingNote.success).toBe(false);
+      expect(missingNote.error).toMatch(/5/);
+
+      // 2. Invalid transition: pending -> revoked blocked
+      const invalidTrans = await reviewVerificationRequestAction({
+        requestId: 'req-100',
+        decision: 'revoked',
+        decisionNote: 'Cannot revoke a pending request',
+      });
+      expect(invalidTrans.success).toBe(false);
+      expect(invalidTrans.error).toMatch(/transition/i);
+
+      // 3. Approve pending -> sets profile is_verified=true, source='application', category='journalist_media'
+      const approved = await reviewVerificationRequestAction({
+        requestId: 'req-100',
+        decision: 'approved',
+        decisionNote: 'Verified press credentials.',
+      });
+      expect(approved.success).toBe(true);
+      expect(profileRow.is_verified).toBe(true);
+      expect(profileRow.verification_source).toBe('application');
+      expect(profileRow.verification_category).toBe('journalist_media');
+      expect(profileRow.verified_by).toBe('admin-1');
+      expect(reqRow.status).toBe('approved');
+      expect(reqRow.reviewed_by).toBe('admin-1');
+
+      // 4. Revoke approved -> sets profile is_verified=false, source='none'
+      const revoked = await reviewVerificationRequestAction({
+        requestId: 'req-100',
+        decision: 'revoked',
+        decisionNote: 'Policy violation confirmed.',
+      });
+      expect(revoked.success).toBe(true);
+      expect(profileRow.is_verified).toBe(false);
+      expect(profileRow.verification_source).toBe('none');
+      expect(reqRow.status).toBe('revoked');
+
+      // 5. Direct grant/revoke via adminSetBlueStarStatusAction requires reason >= 5 chars
+      const shortReason = await adminSetBlueStarStatusAction({
+        targetType: 'profile',
+        targetId: 'u-applicant',
+        grant: true,
+        reason: 'ok',
+      });
+      expect(shortReason.success).toBe(false);
+
+      const directGrant = await adminSetBlueStarStatusAction({
+        targetType: 'profile',
+        targetId: 'u-applicant',
+        grant: true,
+        category: 'public_figure',
+        reason: 'Verified Caribbean cultural ambassador.',
+      });
+      expect(directGrant.success).toBe(true);
+      expect(profileRow.is_verified).toBe(true);
+      expect(profileRow.verification_source).toBe('admin');
+      expect(profileRow.verification_category).toBe('public_figure');
+
+      const directRevoke = await adminSetBlueStarStatusAction({
+        targetType: 'profile',
+        targetId: 'u-applicant',
+        grant: false,
+        reason: 'Manual administrative revocation test.',
+      });
+      expect(directRevoke.success).toBe(true);
+      expect(profileRow.is_verified).toBe(false);
+      expect(profileRow.verification_source).toBe('none');
+      expect(auditLogs.length).toBeGreaterThanOrEqual(4);
+    });
+  });
+
+  describe('3. Self-Serve Portal & Admin Console Route / Component Contracts', () => {
+    it('enforces auth redirect on /settings/verification and links cleanly from settings-view.tsx', async () => {
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => null,
+        createServiceSupabaseClient: async () => null,
+      }));
+
+      const { default: VerificationSettingsPage } = await import(
+        '../../apps/web/src/app/settings/verification/page'
+      );
+      let caught: any = null;
+      try {
+        await VerificationSettingsPage();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeTruthy();
+      expect(String(caught?.message || '')).toContain('NEXT_REDIRECT');
+      expect(String(caught?.digest || caught?.message || '')).toContain('/login?next=/settings/verification');
+
+      const settingsViewSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/settings-view.tsx'),
+        'utf8'
+      );
+      expect(settingsViewSrc).toContain('/settings/verification');
+      expect(settingsViewSrc).toContain('Verified / Blue Star Account');
+
+      const clientSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/verification/verification-center-client.tsx'),
+        'utf8'
+      );
+      expect(clientSrc).toContain('/financial-center/subscriptions');
+      expect(clientSrc).toContain('min-h-[44px]');
+      expect(clientSrc).toContain('submitVerificationRequestAction');
+    });
+
+    it('enforces admin RBAC & AccessDenied on /admin/verification and wires navigation from /admin and /admin/users', async () => {
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getAuthorizedUser: async () => ({
+          user: { id: 'u-nonadmin', username: 'user1', displayName: 'User One', email: 'u@t.com', role: 'user' },
+          isLoggedIn: true,
+          isAuthorized: false,
+          role: 'user',
+        }),
+        createServiceSupabaseClient: async () => null,
+      }));
+
+      const { default: AdminVerificationPage } = await import(
+        '../../apps/web/src/app/admin/verification/page'
+      );
+      const deniedElement: any = await AdminVerificationPage();
+      expect(deniedElement?.props?.requiredRole).toBe('admin');
+      expect(deniedElement?.props?.currentRole).toBe('user');
+
+      const adminPageSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/app/admin/page.tsx'),
+        'utf8'
+      );
+      expect(adminPageSrc).toContain('/admin/verification');
+      expect(adminPageSrc).toContain('BadgeCheck');
+
+      const adminUsersSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/app/admin/users/page.tsx'),
+        'utf8'
+      );
+      expect(adminUsersSrc).toContain('/admin/verification');
+
+      const queueClientSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/admin/verification-queue-client.tsx'),
+        'utf8'
+      );
+      expect(queueClientSrc).toContain('reviewVerificationRequestAction');
+      expect(queueClientSrc).toContain('adminSetBlueStarStatusAction');
+      expect(queueClientSrc).toContain('Handle Re-Reviews');
+      expect(queueClientSrc).toContain('min-h-[44px]');
+      expect(queueClientSrc).toContain("protocol === 'https:'");
+    });
+  });
+});

@@ -71,7 +71,20 @@ export default async function WebAdminUsersPage({
           <Users className="w-6 h-6 text-brand-caribbeanSea" /> Admin Users Management
           <span className="text-sm font-normal text-brand-sandstone/40 ml-2">{(count ?? 0).toLocaleString()} total</span>
         </h1>
-        <Link href="/admin" className="text-xs text-brand-sandstone/60 hover:text-brand-sandstone">← Admin Console</Link>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/admin/verification"
+            className="text-xs font-bold text-brand-caribbeanSea hover:underline flex items-center gap-1 min-h-[44px]"
+          >
+            Verification Queue →
+          </Link>
+          <Link
+            href="/admin"
+            className="text-xs text-brand-sandstone/60 hover:text-brand-sandstone flex items-center min-h-[44px]"
+          >
+            ← Admin Console
+          </Link>
+        </div>
       </div>
 
       <form method="GET" className="flex gap-2">

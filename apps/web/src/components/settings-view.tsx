@@ -302,6 +302,17 @@ export default function SettingsView({
               TUKUBI Financial Center →
             </Link>
           </div>
+
+          <div className="surface-card p-4 md:p-5 rounded-2xl border border-white/15 space-y-1.5">
+            <span className="text-[11px] md:text-xs text-brand-sandstone/60 block font-bold uppercase tracking-wider">Verification</span>
+            <Link
+              href="/settings/verification"
+              className="text-xs md:text-sm font-black text-brand-caribbeanSea hover:text-sky-300 flex items-center justify-between gap-2 pt-0.5 min-h-[44px]"
+            >
+              <span>Verified / Blue Star Account</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </Link>
+          </div>
         </aside>
 
         {/* Content Area */}
