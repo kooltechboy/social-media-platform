@@ -52,6 +52,8 @@ const ALLOWED_REDIRECT_PREFIXES = [
   '/learn',
   '/terms',
   '/privacy',
+  '/safety',
+  '/delete-account',
 ] as const;
 
 /**

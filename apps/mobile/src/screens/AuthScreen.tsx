@@ -16,6 +16,7 @@ import { Ionicons } from '../components/Icon';
 import { TOKENS } from '../theme/tokens';
 import { supabase } from '../lib/supabase';
 import { useTerritories, findTerritory } from '../lib/territories';
+import { openExternalStoreUrl, STORE_LEGAL_URLS } from '../lib/account';
 
 interface AuthScreenProps {
   onAuthSuccess: (session: any) => void;
@@ -377,8 +378,43 @@ export function AuthScreen({ onAuthSuccess }: AuthScreenProps) {
             <View style={styles.trustRow}>
               <Ionicons name="shield-checkmark-outline" size={16} color={TOKENS.teal} />
               <Text style={styles.trustText}>
-                Age-verified (13+) · RLS-protected · Privacy-first identity
+                Age-verified (16+) · RLS-protected · Privacy-first identity
               </Text>
+            </View>
+
+            <View style={styles.legalLinksContainer}>
+              <Text style={styles.legalNoticeText}>
+                By continuing, you agree to TUKUBI&apos;s policies:
+              </Text>
+              <View style={styles.legalLinksRow}>
+                <TouchableOpacity
+                  style={styles.legalLinkBtn}
+                  onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.terms)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Terms of Service"
+                >
+                  <Text style={styles.legalLinkText}>Terms of Service</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.legalLinkBtn}
+                  onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.privacy)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Privacy Policy"
+                >
+                  <Text style={styles.legalLinkText}>Privacy Policy</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.legalLinkBtn}
+                  onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.safety)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Safety Standards"
+                >
+                  <Text style={styles.legalLinkText}>Safety Standards</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </ScrollView>
@@ -637,5 +673,32 @@ const styles = StyleSheet.create({
     color: TOKENS.textMuted,
     fontSize: 11.5,
     fontWeight: '600',
+  },
+  legalLinksContainer: {
+    marginTop: 12,
+    alignItems: 'center',
+    gap: 4,
+  },
+  legalNoticeText: {
+    color: TOKENS.textDim,
+    fontSize: 11,
+    textAlign: 'center',
+  },
+  legalLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  legalLinkBtn: {
+    minHeight: 44,
+    paddingHorizontal: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  legalLinkText: {
+    color: TOKENS.action,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

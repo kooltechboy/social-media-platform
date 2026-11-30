@@ -27,6 +27,14 @@ import { useTerritories } from '../lib/territories';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
 import { BlueStarBadge } from '../components/BlueStarBadge';
 import { fetchBlockedAndMutedIds, unblockMobileUser } from '../lib/safety';
+import {
+  fetchPendingAccountDeletion,
+  requestMobileAccountDeletion,
+  cancelMobileAccountDeletion,
+  openExternalStoreUrl,
+  STORE_LEGAL_URLS,
+  type PendingDeletionRequest,
+} from '../lib/account';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -65,6 +73,8 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
   const [isBlockedProfile, setIsBlockedProfile] = useState(false);
   const [iBlockedProfile, setIBlockedProfile] = useState(false);
   const [safetySheetOpen, setSafetySheetOpen] = useState(false);
+  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionRequest | null>(null);
+  const [deletionBusy, setDeletionBusy] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -247,6 +257,15 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
       setUserPosts(postsResult.data || []);
       setUserReels(reelsResult.data || []);
       setUserProducts(prodsResult.data || []);
+
+      if (authUid && targetUserId === authUid) {
+        const pending = await fetchPendingAccountDeletion(supabase, targetUserId);
+        if (mountedRef.current) {
+          setPendingDeletion(pending);
+        }
+      } else if (mountedRef.current) {
+        setPendingDeletion(null);
+      }
     } catch (err: any) {
       if (mountedRef.current) {
         setError(err?.message || 'Unable to load profile.');
@@ -351,6 +370,102 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
   const handleLogoutPress = async () => {
     await supabase.auth.signOut();
     onLogout();
+  };
+
+  const executeAccountDeletionRequest = async () => {
+    if (!currentUserId || deletionBusy) return;
+    setDeletionBusy(true);
+    try {
+      const res = await requestMobileAccountDeletion(
+        supabase,
+        'Requested via TUKUBI Mobile app'
+      );
+      if (!res.success) {
+        Alert.alert(
+          'Deletion Request Failed',
+          res.error || 'Unable to schedule account deletion.'
+        );
+        return;
+      }
+
+      const refreshedPending = await fetchPendingAccountDeletion(supabase, currentUserId);
+      if (mountedRef.current) {
+        setPendingDeletion(
+          refreshedPending ?? {
+            id: res.requestId || '',
+            scheduled_deletion_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            reason: 'Requested via TUKUBI Mobile app',
+          }
+        );
+      }
+
+      Alert.alert(
+        'Account Deletion Scheduled',
+        'Your account is scheduled for permanent deletion in 30 days. You can cancel anytime during the grace period.',
+        [
+          { text: 'Stay Signed In', style: 'cancel' },
+          { text: 'Sign Out', style: 'destructive', onPress: handleLogoutPress },
+        ]
+      );
+    } finally {
+      if (mountedRef.current) {
+        setDeletionBusy(false);
+      }
+    }
+  };
+
+  const handleRequestAccountDeletion = () => {
+    if (!isOwnProfile || deletionBusy) return;
+    Alert.alert(
+      'Delete TUKUBI Account?',
+      'Scheduling deletion starts a 30-day grace period. After 30 days, your profile, posts, media, comments, likes, and OAuth links are permanently erased.',
+      [
+        { text: 'Keep Account', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Confirm Account Deletion',
+              'Are you sure you want to schedule your TUKUBI account for deletion? You may cancel anytime within 30 days.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Schedule Deletion',
+                  style: 'destructive',
+                  onPress: () => {
+                    void executeAccountDeletionRequest();
+                  },
+                },
+              ]
+            );
+          },
+        },
+      ]
+    );
+  };
+
+  const handleCancelAccountDeletion = async () => {
+    if (!pendingDeletion?.id || deletionBusy) return;
+    setDeletionBusy(true);
+    try {
+      const res = await cancelMobileAccountDeletion(supabase, pendingDeletion.id);
+      if (!res.success) {
+        Alert.alert(
+          'Cancellation Failed',
+          res.error || 'Unable to cancel scheduled deletion.'
+        );
+        return;
+      }
+      if (mountedRef.current) {
+        setPendingDeletion(null);
+      }
+      Alert.alert('Deletion Cancelled', 'Your TUKUBI account remains active.');
+    } finally {
+      if (mountedRef.current) {
+        setDeletionBusy(false);
+      }
+    }
   };
 
   if (loading) {
@@ -1021,6 +1136,95 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
             )}
           </View>
         )}
+
+        {/* ACCOUNT, LEGAL & PRIVACY (Own Profile Only) */}
+        {isOwnProfile && (
+          <View style={styles.legalSectionCard}>
+            <View style={styles.legalSectionHeader}>
+              <Ionicons name="shield-checkmark-outline" size={17} color={TOKENS.teal} />
+              <Text style={styles.legalSectionTitle}>Account, Legal &amp; Privacy</Text>
+            </View>
+
+            {[
+              { label: 'Privacy Policy', url: STORE_LEGAL_URLS.privacy, icon: 'lock-closed-outline' as const },
+              { label: 'Terms of Service', url: STORE_LEGAL_URLS.terms, icon: 'document-text-outline' as const },
+              { label: 'Safety & Child Protection Standards', url: STORE_LEGAL_URLS.safety, icon: 'shield-outline' as const },
+              { label: 'Web Deletion Guide', url: STORE_LEGAL_URLS.deleteAccount, icon: 'information-circle-outline' as const },
+            ].map((item) => (
+              <TouchableOpacity
+                key={item.url}
+                style={styles.legalLinkRow}
+                onPress={() => openExternalStoreUrl(item.url)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+              >
+                <View style={styles.legalLinkLeft}>
+                  <Ionicons name={item.icon} size={17} color={TOKENS.action} />
+                  <Text style={styles.legalLinkLabel}>{item.label}</Text>
+                </View>
+                <Ionicons name="open-outline" size={16} color={TOKENS.textMuted} />
+              </TouchableOpacity>
+            ))}
+
+            <View style={styles.deletionDivider} />
+
+            {pendingDeletion ? (
+              <View style={styles.pendingDeletionBox}>
+                <View style={styles.pendingDeletionHeader}>
+                  <Ionicons name="time-outline" size={17} color={TOKENS.accent} />
+                  <Text style={styles.pendingDeletionTitle}>Account Deletion Scheduled</Text>
+                </View>
+                <Text style={styles.pendingDeletionBody}>
+                  Scheduled for permanent deletion on{' '}
+                  {new Date(pendingDeletion.scheduled_deletion_at).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}
+                  . You can cancel anytime during the 30-day grace period.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.cancelDeletionBtn, deletionBusy && styles.deletionBtnDisabled]}
+                  onPress={handleCancelAccountDeletion}
+                  disabled={deletionBusy}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel Scheduled Deletion"
+                >
+                  {deletionBusy ? (
+                    <ActivityIndicator size="small" color={TOKENS.actionText} />
+                  ) : (
+                    <Text style={styles.cancelDeletionBtnText}>Cancel Scheduled Deletion</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.deletionActionBox}>
+                <Text style={styles.deletionHint}>
+                  Deleting your account schedules permanent data removal after a 30-day grace window.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.deleteAccountBtn, deletionBusy && styles.deletionBtnDisabled]}
+                  onPress={handleRequestAccountDeletion}
+                  disabled={deletionBusy}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete Account"
+                >
+                  {deletionBusy ? (
+                    <ActivityIndicator size="small" color={TOKENS.danger} />
+                  ) : (
+                    <>
+                      <Ionicons name="trash-outline" size={16} color={TOKENS.danger} />
+                      <Text style={styles.deleteAccountBtnText}>Delete Account</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
       </ScrollView>
 
       {requestedUserId && !isOwnProfile ? (
@@ -1646,5 +1850,118 @@ const styles = StyleSheet.create({
     borderColor: TOKENS.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  legalSectionCard: {
+    backgroundColor: TOKENS.surface,
+    marginHorizontal: 16,
+    marginTop: 20,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: TOKENS.border,
+  },
+  legalSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  legalSectionTitle: {
+    color: TOKENS.textPrimary,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  legalLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 11,
+    backgroundColor: TOKENS.raised,
+    borderWidth: 1,
+    borderColor: TOKENS.border,
+    marginBottom: 8,
+  },
+  legalLinkLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  legalLinkLabel: {
+    color: TOKENS.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  deletionDivider: {
+    height: 1,
+    backgroundColor: TOKENS.border,
+    marginVertical: 10,
+  },
+  deletionActionBox: {
+    gap: 10,
+  },
+  deletionHint: {
+    color: TOKENS.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  deleteAccountBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: TOKENS.danger,
+    backgroundColor: TOKENS.oceanDepth,
+    paddingHorizontal: 14,
+  },
+  deleteAccountBtnText: {
+    color: TOKENS.danger,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  pendingDeletionBox: {
+    backgroundColor: TOKENS.oceanDepth,
+    borderWidth: 1,
+    borderColor: TOKENS.accent,
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+  pendingDeletionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  pendingDeletionTitle: {
+    color: TOKENS.accent,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  pendingDeletionBody: {
+    color: TOKENS.textSecondary,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  cancelDeletionBtn: {
+    minHeight: 44,
+    borderRadius: 11,
+    backgroundColor: TOKENS.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  cancelDeletionBtnText: {
+    color: TOKENS.actionText,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  deletionBtnDisabled: {
+    opacity: 0.6,
   },
 });

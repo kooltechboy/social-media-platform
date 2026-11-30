@@ -11,7 +11,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     config.ios?.buildNumber ||
     '1';
   const rawAndroidCode = process.env.EXPO_PUBLIC_ANDROID_VERSION_CODE?.trim();
-  const parsedAndroidCode = rawAndroidCode ? Number.parseInt(rawAndroidCode, 10) : NaN;
+  const parsedAndroidCode =
+    rawAndroidCode && /^\d+$/.test(rawAndroidCode)
+      ? Number.parseInt(rawAndroidCode, 10)
+      : NaN;
   const androidVersionCode =
     Number.isFinite(parsedAndroidCode) && parsedAndroidCode > 0
       ? parsedAndroidCode

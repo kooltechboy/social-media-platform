@@ -11,6 +11,7 @@ import {
 import { TOKENS } from '../theme/tokens';
 import { Ionicons } from './Icon';
 import { UGC_TERMS_VERSION } from '../lib/safety';
+import { openExternalStoreUrl, STORE_LEGAL_URLS } from '../lib/account';
 
 export interface UgcTermsModalProps {
   visible: boolean;
@@ -101,6 +102,36 @@ export function UgcTermsModal({ visible, onAccept, onCancel }: UgcTermsModalProp
                 <Text style={styles.pillarBody}>{pillar.body}</Text>
               </View>
             ))}
+
+            <View style={styles.legalLinksRow}>
+              <TouchableOpacity
+                style={styles.legalLinkPill}
+                onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.privacy)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Read Privacy Policy"
+              >
+                <Text style={styles.legalLinkPillText}>Privacy Policy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.legalLinkPill}
+                onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.terms)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Read Terms of Service"
+              >
+                <Text style={styles.legalLinkPillText}>Terms of Service</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.legalLinkPill}
+                onPress={() => openExternalStoreUrl(STORE_LEGAL_URLS.safety)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Read Child Safety Standards"
+              >
+                <Text style={styles.legalLinkPillText}>Child Safety Standards</Text>
+              </TouchableOpacity>
+            </View>
 
             {errorMessage ? (
               <View style={styles.errorBox}>
@@ -291,5 +322,26 @@ const styles = StyleSheet.create({
     color: TOKENS.actionText,
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  legalLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  legalLinkPill: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: TOKENS.border,
+    backgroundColor: TOKENS.raised,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  legalLinkPillText: {
+    color: TOKENS.action,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

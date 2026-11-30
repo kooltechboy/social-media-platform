@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy — TUKUBI',
@@ -109,9 +110,20 @@ export default function PrivacyPage() {
           </p>
         </section>
 
-        <div className="mt-12 pt-6 border-t border-[#15213A] text-xs text-[#E8EDF5]/30">
-          <p>TUKUBI — The Caribbean Connected.</p>
-        </div>
+        <footer className="mt-12 pt-6 border-t border-[#15213A] flex flex-wrap items-center justify-between gap-4 text-xs text-[#E8EDF5]/50">
+          <p className="m-0">TUKUBI — The Caribbean Connected.</p>
+          <nav aria-label="Legal and safety links" className="flex flex-wrap gap-4">
+            <Link href="/terms" className="text-[#0EA5E9] hover:underline">
+              Terms of Service
+            </Link>
+            <Link href="/safety" className="text-[#0EA5E9] hover:underline">
+              Safety &amp; Child Protection
+            </Link>
+            <Link href="/delete-account" className="text-[#0EA5E9] hover:underline">
+              Account Deletion
+            </Link>
+          </nav>
+        </footer>
       </article>
     </div>
   );
