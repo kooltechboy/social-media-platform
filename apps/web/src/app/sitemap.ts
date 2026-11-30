@@ -20,6 +20,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${baseUrl}/login`, lastModified, changeFrequency: 'monthly', priority: 0.6 },
     { url: `${baseUrl}/terms`, lastModified, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${baseUrl}/privacy`, lastModified, changeFrequency: 'yearly', priority: 0.3 },
+    { url: `${baseUrl}/safety`, lastModified, changeFrequency: 'yearly', priority: 0.4 },
+    { url: `${baseUrl}/delete-account`, lastModified, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${baseUrl}/help`, lastModified, changeFrequency: 'weekly', priority: 0.8 },
     { url: `${baseUrl}/learn`, lastModified, changeFrequency: 'weekly', priority: 0.8 },
     ...HELP_ARTICLES.map((article) => ({
