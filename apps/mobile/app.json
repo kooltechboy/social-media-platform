@@ -16,9 +16,29 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tukubi.app",
+      "buildNumber": "1",
+      "associatedDomains": [
+        "applinks:tukubi.com",
+        "applinks:www.tukubi.com"
+      ],
       "infoPlist": {
-        "NSCameraUsageDescription": "TUKUBI requires camera access to record stories, reels, and host live streams.",
-        "NSMicrophoneUsageDescription": "TUKUBI requires microphone access for live streams, podcasts, and audio messages."
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "TUKUBI uses your camera to capture photos and videos for posts, stories, reels, and live streams.",
+        "NSMicrophoneUsageDescription": "TUKUBI uses your microphone for reels, live broadcasts, podcasts, and voice notes.",
+        "NSPhotoLibraryUsageDescription": "TUKUBI accesses your photo library so you can upload images and videos from your device.",
+        "NSPhotoLibraryAddOnlyUsageDescription": "TUKUBI saves captured media to your photo library when you choose to export or download."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
+        ]
       }
     },
     "android": {
@@ -27,16 +47,35 @@
         "backgroundColor": "#070D1A"
       },
       "package": "com.tukubi.app",
+      "versionCode": 1,
       "permissions": [
         "CAMERA",
         "RECORD_AUDIO",
-        "ACCESS_FINE_LOCATION",
-        "USE_BIOMETRIC"
+        "MODIFY_AUDIO_SETTINGS",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO"
       ],
       "intentFilters": [
         {
           "action": "VIEW",
-          "data": { "scheme": "tukubi" },
+          "data": [{ "scheme": "tukubi" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/home" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/explore" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/marketplace" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/reels" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/shorts" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/profile" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/messages" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/notifications" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/friends" },
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/finance" }
+          ],
           "category": ["BROWSABLE", "DEFAULT"]
         }
       ]
@@ -44,6 +83,23 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TUKUBI accesses your photo library so you can upload images and videos from your device.",
+          "cameraPermission": "TUKUBI uses your camera to capture photos and videos for posts, stories, reels, and live streams.",
+          "microphonePermission": "TUKUBI uses your microphone when recording videos for reels and stories."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "TUKUBI uses your microphone for reels, live broadcasts, podcasts, and voice notes."
+        }
+      ],
+      "expo-font"
+    ],
     "scheme": "tukubi"
   }
 }

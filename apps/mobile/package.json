@@ -8,6 +8,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "config:check": "expo config --type public",
+    "prebuild:check": "expo prebuild --clean --no-install",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
