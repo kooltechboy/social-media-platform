@@ -162,25 +162,29 @@ export const REGISTERED_PROVIDERS: Record<string, ProviderDefinition> = {
   },
 };
 
+export function isStripeFeatureEnabled(): boolean {
+  return typeof process !== 'undefined' && process.env?.ENABLE_STRIPE === 'true';
+}
+
 export const DEFAULT_CAPABILITY_RULES: CapabilityRule[] = [
-  // Web physical goods
-  { countryIso: '*', platform: 'web', productType: 'physical_goods', provider: 'stripe', methodKind: 'card', minAmountMinor: 50, maxAmountMinor: 500000, isEnabled: true },
+  // Web physical goods (PayPal primary, card/local Caribbean rails secondary)
   { countryIso: '*', platform: 'web', productType: 'physical_goods', provider: 'paypal', methodKind: 'paypal', minAmountMinor: 50, maxAmountMinor: 500000, isEnabled: true },
+  { countryIso: '*', platform: 'web', productType: 'physical_goods', provider: 'stripe', methodKind: 'card', minAmountMinor: 50, maxAmountMinor: 500000, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'physical_goods', provider: 'cxpay', methodKind: 'cxpay', minAmountMinor: 50, maxAmountMinor: 500000, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'physical_goods', provider: 'wipay', methodKind: 'wipay', minAmountMinor: 50, maxAmountMinor: 500000, isEnabled: true },
 
   // Event tickets
-  { countryIso: '*', platform: 'web', productType: 'event_ticket', provider: 'stripe', methodKind: 'card', minAmountMinor: 100, maxAmountMinor: 1000000, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'event_ticket', provider: 'paypal', methodKind: 'paypal', minAmountMinor: 100, maxAmountMinor: 1000000, isEnabled: true },
+  { countryIso: '*', platform: 'web', productType: 'event_ticket', provider: 'stripe', methodKind: 'card', minAmountMinor: 100, maxAmountMinor: 1000000, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'event_ticket', provider: 'cxpay', methodKind: 'cxpay', minAmountMinor: 100, maxAmountMinor: 1000000, isEnabled: true },
 
   // Creator tips & live gifts (web)
-  { countryIso: '*', platform: 'web', productType: 'creator_tip', provider: 'stripe', methodKind: 'card', minAmountMinor: 100, maxAmountMinor: 50000, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'creator_tip', provider: 'paypal', methodKind: 'paypal', minAmountMinor: 100, maxAmountMinor: 50000, isEnabled: true },
+  { countryIso: '*', platform: 'web', productType: 'creator_tip', provider: 'stripe', methodKind: 'card', minAmountMinor: 100, maxAmountMinor: 50000, isEnabled: true },
 
   // Digital subscriptions (web)
-  { countryIso: '*', platform: 'web', productType: 'digital_subscription', provider: 'stripe', methodKind: 'card', minAmountMinor: 299, maxAmountMinor: 99900, isEnabled: true },
   { countryIso: '*', platform: 'web', productType: 'digital_subscription', provider: 'paypal', methodKind: 'paypal', minAmountMinor: 299, maxAmountMinor: 99900, isEnabled: true },
+  { countryIso: '*', platform: 'web', productType: 'digital_subscription', provider: 'stripe', methodKind: 'card', minAmountMinor: 299, maxAmountMinor: 99900, isEnabled: true },
 
   // Business Advertising & Sponsored Promotions
   { countryIso: '*', platform: 'web', productType: 'business_ad', provider: 'paypal', methodKind: 'paypal', minAmountMinor: 1000, maxAmountMinor: 5000000, isEnabled: true },

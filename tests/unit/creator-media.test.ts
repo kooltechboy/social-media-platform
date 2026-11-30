@@ -132,11 +132,11 @@ describe('Media pipeline (surface limits + stage machine)', () => {
 });
 
 describe('Centralized Creator Platform Tiers & Entitlement Engine', () => {
-  it('defines 4 canonical tier levels with unambiguous pricing and limits', () => {
+  it('defines 3 canonical tier levels aligned with platform monetization', () => {
+    expect(Object.keys(CREATOR_PLATFORM_TIERS)).toEqual(['free_starter', 'creator_plus', 'creator_pro']);
     expect(CREATOR_PLATFORM_TIERS.free_starter.monthlyPriceMinor).toBe(0);
     expect(CREATOR_PLATFORM_TIERS.creator_plus.monthlyPriceMinor).toBe(999);
     expect(CREATOR_PLATFORM_TIERS.creator_pro.monthlyPriceMinor).toBe(2499);
-    expect(CREATOR_PLATFORM_TIERS.creator_vip.monthlyPriceMinor).toBe(4999);
   });
 
   it('evaluates active creator tier entitlements correctly', () => {
@@ -150,13 +150,10 @@ describe('Centralized Creator Platform Tiers & Entitlement Engine', () => {
     expect(hasCreatorEntitlement('creator_plus', 'podcast_network_hosting')).toBe(true);
     expect(hasCreatorEntitlement('creator_plus', 'media_4k_uploads')).toBe(false);
 
-    // Creator Pro unlocks 4K uploads & instant settlement
+    // Creator Pro unlocks 4K uploads, priority discovery, & instant settlement
     expect(hasCreatorEntitlement('creator_pro', 'media_4k_uploads')).toBe(true);
+    expect(hasCreatorEntitlement('creator_pro', 'priority_caribbean_discovery')).toBe(true);
     expect(hasCreatorEntitlement('creator_pro', 'instant_settlement')).toBe(true);
-
-    // VIP Artist unlocks verified badge & priority discovery
-    expect(hasCreatorEntitlement('creator_vip', 'verified_creator_badge')).toBe(true);
-    expect(hasCreatorEntitlement('creator_vip', 'priority_caribbean_discovery')).toBe(true);
   });
 
   it('falls back to starter entitlements if subscription status is expired or cancelled', () => {

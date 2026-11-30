@@ -88,6 +88,10 @@ export class StripeAdapter implements PSPAdapter {
     return this.stripeClient !== null;
   }
 
+  static isFeatureFlagEnabled(): boolean {
+    return typeof process !== 'undefined' && process.env?.ENABLE_STRIPE === 'true';
+  }
+
   async charge(params: PSPChargeParams): Promise<PSPChargeResult> {
     if (!this.stripeClient) {
       return {

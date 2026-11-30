@@ -246,8 +246,8 @@ describe('Phase 10 — Creator Studio & Monetization Architecture Certification'
 
       expect(hasCreatorEntitlement('creator_pro', 'media_4k_uploads')).toBe(true);
       expect(hasCreatorEntitlement('creator_pro', 'instant_settlement')).toBe(true);
-
-      expect(hasCreatorEntitlement('creator_vip', 'verified_creator_badge')).toBe(true);
+      expect(hasCreatorEntitlement('creator_pro', 'priority_caribbean_discovery')).toBe(true);
+      expect(Object.keys(CREATOR_PLATFORM_TIERS)).toEqual(['free_starter', 'creator_plus', 'creator_pro']);
     });
 
     it('downgrades expired or canceled paid tiers to free starter entitlements', () => {

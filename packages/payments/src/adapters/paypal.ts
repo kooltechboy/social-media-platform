@@ -23,6 +23,23 @@ export const CANONICAL_PAYPAL_PLANS: Record<string, string> = {
   business_plus: 'P-21X48782YF5114038NKUOD7Y',
 };
 
+export const PAYPAL_PLAN_ENV_MAP: Record<string, string> = {
+  user_premium: 'PAYPAL_PLAN_USER_PREMIUM',
+  creator_plus: 'PAYPAL_PLAN_CREATOR_PLUS',
+  creator_pro: 'PAYPAL_PLAN_CREATOR_PRO',
+  seller_pro: 'PAYPAL_PLAN_SELLER_PRO',
+  business_plus: 'PAYPAL_PLAN_BUSINESS_PLUS',
+};
+
+export function resolvePayPalPlanId(tierOrPlanId: string): string {
+  const envVar = PAYPAL_PLAN_ENV_MAP[tierOrPlanId];
+  if (envVar && typeof process !== 'undefined') {
+    const override = process.env?.[envVar]?.trim();
+    if (override) return override;
+  }
+  return CANONICAL_PAYPAL_PLANS[tierOrPlanId] || tierOrPlanId;
+}
+
 export interface PayPalAdapterConfig {
   clientId?: string;
   clientSecret?: string;
@@ -43,7 +60,14 @@ export class PayPalAdapter implements PSPAdapter {
   constructor(config: PayPalAdapterConfig = {}) {
     this.clientId = config.clientId || (typeof process !== 'undefined' ? process.env?.PAYPAL_CLIENT_ID : '') || '';
     this.clientSecret = config.clientSecret || (typeof process !== 'undefined' ? process.env?.PAYPAL_CLIENT_SECRET : '') || '';
-    this.environment = config.environment || (process.env?.NODE_ENV === 'production' ? 'live' : 'sandbox');
+    const envOverride = typeof process !== 'undefined' ? process.env?.PAYPAL_ENVIRONMENT : undefined;
+    this.environment =
+      config.environment ||
+      (envOverride === 'live' || envOverride === 'sandbox'
+        ? envOverride
+        : process.env?.NODE_ENV === 'production'
+          ? 'live'
+          : 'sandbox');
     this.webhookVerifier = config.webhookVerifier;
     this.webhookId = config.webhookId || (typeof process !== 'undefined' ? process.env?.PAYPAL_WEBHOOK_ID : '') || '';
   }
@@ -154,18 +178,7 @@ export class PayPalAdapter implements PSPAdapter {
 
     try {
       const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
-      const auth = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
-      const tokenRes = await fetch(`${baseUrl}/v1/oauth2/token`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${auth}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: 'grant_type=client_credentials',
-      });
-
-      const tokenData = (await tokenRes.json()) as any;
-      const accessToken = tokenData.access_token;
+      const accessToken = await this.getAccessToken();
 
       const refundRes = await fetch(`${baseUrl}/v2/payments/captures/${params.providerTransactionId}/refund`, {
         method: 'POST',
@@ -183,10 +196,23 @@ export class PayPalAdapter implements PSPAdapter {
         }),
       });
 
-      const refundData = (await refundRes.json()) as any;
+      const refundData = (await refundRes.json().catch(() => ({}))) as any;
+
+      if (!refundRes.ok) {
+        return {
+          success: false,
+          providerRefundId: refundData.id || '',
+          providerName: this.providerName,
+          status: 'failed',
+          errorMessage:
+            refundData.message ||
+            refundData.details?.[0]?.description ||
+            `PayPal refund failed with status ${refundRes.status}`,
+        };
+      }
 
       return {
-        success: refundRes.ok,
+        success: true,
         providerRefundId: refundData.id || `PAYPAL_REFUND_${params.idempotencyKey}`,
         providerName: this.providerName,
         status: refundData.status === 'COMPLETED' ? 'succeeded' : 'pending',
@@ -257,7 +283,7 @@ export class PayPalAdapter implements PSPAdapter {
     try {
       const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
       const accessToken = await this.getAccessToken();
-      const resolvedPlanId = CANONICAL_PAYPAL_PLANS[params.planId] || params.planId;
+      const resolvedPlanId = resolvePayPalPlanId(params.planId);
 
       const subRes = await fetch(`${baseUrl}/v1/billing/subscriptions`, {
         method: 'POST',
@@ -313,27 +339,32 @@ export class PayPalAdapter implements PSPAdapter {
       const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
       const accessToken = await this.getAccessToken();
 
-      // 1. Create product in PayPal catalog
-      const prodRes = await fetch(`${baseUrl}/v1/catalogs/products`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: params.name,
-          description: params.description || 'Creator tier on TUKUBI',
-          type: 'DIGITAL',
-          category: 'ONLINE_SERVICES',
-        }),
-      });
+      // 1. Reuse configured catalog product when available, otherwise create product in PayPal catalog
+      let productId =
+        (typeof process !== 'undefined' ? process.env?.PAYPAL_CREATOR_PRODUCT_ID?.trim() : '') || '';
 
-      const prodData = (await prodRes.json()) as any;
-      if (!prodRes.ok) {
-        throw new Error(prodData.message || 'Failed to create PayPal catalog product');
+      if (!productId) {
+        const prodRes = await fetch(`${baseUrl}/v1/catalogs/products`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            name: params.name,
+            description: params.description || 'Creator tier on TUKUBI',
+            type: 'DIGITAL',
+            category: 'ONLINE_SERVICES',
+          }),
+        });
+
+        const prodData = (await prodRes.json()) as any;
+        if (!prodRes.ok) {
+          throw new Error(prodData.message || 'Failed to create PayPal catalog product');
+        }
+
+        productId = prodData.id;
       }
-
-      const productId = prodData.id;
 
       // 2. Create the billing plan
       const planRes = await fetch(`${baseUrl}/v1/billing/plans`, {

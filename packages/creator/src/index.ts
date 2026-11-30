@@ -167,7 +167,7 @@ export function aggregateCreatorStreams(
 // Centralized Creator Platform Tiers & Entitlements Engine
 // ---------------------------------------------------------------------------
 
-export type CreatorPlatformTierId = 'free_starter' | 'creator_plus' | 'creator_pro' | 'creator_vip';
+export type CreatorPlatformTierId = 'free_starter' | 'creator_plus' | 'creator_pro';
 
 export type CreatorEntitlement =
   | 'live_broadcast_studio'
@@ -176,7 +176,6 @@ export type CreatorEntitlement =
   | 'fan_membership_tiers'
   | 'advanced_audience_analytics'
   | 'media_4k_uploads'
-  | 'verified_creator_badge'
   | 'priority_caribbean_discovery'
   | 'instant_settlement';
 
@@ -241,27 +240,6 @@ export const CREATOR_PLATFORM_TIERS: Record<CreatorPlatformTierId, CreatorPlatfo
     maxVideosPerMonth: 500,
     maxPodcastEpisodesPerMonth: 120,
     maxUploadSizeMb: 2048,
-  },
-  creator_vip: {
-    id: 'creator_vip',
-    name: 'VIP Artist / Master Creator',
-    monthlyPriceMinor: 4999, // $49.99/mo
-    currency: 'USD',
-    description: 'Flagship Caribbean artist tier with verified badge, concierge curation, and unbounded storage.',
-    entitlements: [
-      'fan_membership_tiers',
-      'creator_storefront',
-      'live_broadcast_studio',
-      'podcast_network_hosting',
-      'advanced_audience_analytics',
-      'media_4k_uploads',
-      'verified_creator_badge',
-      'priority_caribbean_discovery',
-      'instant_settlement',
-    ],
-    maxVideosPerMonth: 999999,
-    maxPodcastEpisodesPerMonth: 999999,
-    maxUploadSizeMb: 5120,
   },
 };
 
