@@ -1,6 +1,14 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // No-op outside Next.js request/static generation store (e.g. Vitest unit runs)
+  }
+}
 import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
 
 export interface BusinessActionState {
@@ -284,10 +292,12 @@ export async function upgradeSellerPlanAction(
   const user = await getCurrentUser();
   if (!user) return { success: false, error: 'Sign in to manage your seller subscription.' };
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return { success: false, error: 'Database is unavailable.' };
+  const { createServiceSupabaseClient } = await import('../supabase/server');
+  const serviceSupabase = await createServiceSupabaseClient();
+  const readSupabase = serviceSupabase || (await createSupabaseServerClient());
+  if (!readSupabase || !serviceSupabase) return { success: false, error: 'Database is unavailable.' };
 
-  const { data: business } = await supabase
+  const { data: business } = await readSupabase
     .from('businesses')
     .select('id, owner_id')
     .eq('slug', businessSlug)
@@ -297,30 +307,53 @@ export async function upgradeSellerPlanAction(
     return { success: false, error: 'You do not have permission to manage this business.' };
   }
 
-  // Security gate: Paid subscription upgrades require a verified, succeeded payment intent
+  // Security gate: Paid subscription upgrades require either a verified succeeded payment_intent
+  // OR an active matching commercial_subscriptions record owned by the caller.
   if (planId !== 'business_free') {
-    if (!paymentIntentId) {
-      return { success: false, error: 'Paid subscription upgrades require a valid paymentIntentId.' };
+    let verified = false;
+
+    if (paymentIntentId) {
+      const { data: intent } = await serviceSupabase
+        .from('payment_intents')
+        .select('id, payer_id, status')
+        .eq('id', paymentIntentId)
+        .maybeSingle();
+
+      if (intent && intent.payer_id === user.id && intent.status === 'succeeded') {
+        verified = true;
+      }
     }
 
-    const { data: intent } = await supabase
-      .from('payment_intents')
-      .select('id, payer_id, status')
-      .eq('id', paymentIntentId)
-      .maybeSingle();
+    if (!verified) {
+      const { data: activeCommSub } = await serviceSupabase
+        .from('commercial_subscriptions')
+        .select('id, status')
+        .eq('subscriber_id', user.id)
+        .eq('tier_id', planId)
+        .eq('status', 'active')
+        .maybeSingle();
 
-    if (!intent || intent.payer_id !== user.id || intent.status !== 'succeeded') {
-      return { success: false, error: 'Payment could not be verified or is not completed.' };
+      if (activeCommSub) {
+        verified = true;
+      }
+    }
+
+    if (!verified) {
+      return {
+        success: false,
+        error: 'Paid subscription upgrades require a completed PayPal checkout or active subscription.',
+      };
     }
   }
 
-  // Insert or update business subscription
-  const { error } = await supabase
+  // Insert or update business subscription via service role (client writes blocked by 00125 RLS)
+  const { error } = await serviceSupabase
     .from('business_subscriptions')
     .upsert({
       business_id: business.id,
       plan_id: planId,
       status: 'active',
+      payment_intent_id: paymentIntentId || null,
       current_period_start: new Date().toISOString(),
       current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(),
       updated_at: new Date().toISOString(),
@@ -330,7 +363,7 @@ export async function upgradeSellerPlanAction(
     return { success: false, error: error.message };
   }
 
-  revalidatePath(`/pages/${businessSlug}`);
-  revalidatePath('/pages');
+  safeRevalidatePath(`/pages/${businessSlug}`);
+  safeRevalidatePath('/pages');
   return { success: true, error: null };
 }

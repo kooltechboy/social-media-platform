@@ -1,8 +1,29 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
-import { sumLedgerMinorUnits } from '@caribbean/payments';
+
+function safeRevalidatePath(path: string) {
+  try {
+    revalidatePath(path);
+  } catch {
+    // No-op outside Next.js request/static generation store (e.g. Vitest unit runs)
+  }
+}
+import {
+  createServiceSupabaseClient,
+  createSupabaseServerClient,
+  getCurrentUser,
+} from '../supabase/server';
+import {
+  CommissionEngine,
+  PayPalAdapter,
+  TransactionLedgerService,
+  sumLedgerMinorUnits,
+} from '@caribbean/payments';
+import {
+  activateCreatorFanSubscription,
+  resolveCreatorTierCode,
+} from '../payments/subscription-sync';
 
 export interface CreatorActionResponse {
   success: boolean;
@@ -21,11 +42,13 @@ export interface TipCreatorInput {
   message?: string;
   isAnonymous?: boolean;
   idempotencyKey?: string;
+  paymentIntentId?: string;
 }
 
 export interface SubscribeToPlanInput {
   planId: string;
   idempotencyKey?: string;
+  paymentIntentId?: string;
 }
 
 export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorActionResponse> {
@@ -42,7 +65,14 @@ export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorA
     return { success: false, error: 'Tip amount exceeds allowable limit.' };
   }
 
-  const supabase = await createSupabaseServerClient();
+  if (!input.paymentIntentId) {
+    return {
+      success: false,
+      error: 'Payment verification required. Please complete PayPal checkout first.',
+    };
+  }
+
+  const supabase = await createServiceSupabaseClient();
   if (!supabase) return { success: false, error: 'Database service unavailable.' };
 
   // 1. Resolve Creator Profile ID
@@ -68,114 +98,99 @@ export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorA
     return { success: false, error: 'You cannot tip yourself.' };
   }
 
-  // 2. Fee Calculation (5% platform fee, 95% net to creator)
-  const platformFeeMinor = Math.round(amountMinor * 0.05);
-  const netAmountMinor = amountMinor - platformFeeMinor;
-  const idempotencyKey = input.idempotencyKey || `tip_${user.id}_${targetCreatorId}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  // 2. Authoritative payment verification against payment_intents (zero synthetic credits)
+  const { data: intent } = await supabase
+    .from('payment_intents')
+    .select('id, payer_id, creator_id, amount_minor, currency, status, selected_provider, provider_transaction_id')
+    .eq('id', input.paymentIntentId)
+    .maybeSingle();
 
-  // 3. Insert into payment_transactions
-  const { data: transaction, error: txError } = await supabase
+  if (!intent || intent.payer_id !== user.id || intent.status !== 'succeeded') {
+    return {
+      success: false,
+      error: 'Payment verification required: payment intent is missing or not completed.',
+    };
+  }
+
+  if (Number(intent.amount_minor) !== amountMinor) {
+    return {
+      success: false,
+      error: 'Payment verification failed: tip amount does not match completed payment.',
+    };
+  }
+
+  if (intent.creator_id && intent.creator_id !== targetCreatorId) {
+    return {
+      success: false,
+      error: 'Payment verification failed: creator does not match completed payment.',
+    };
+  }
+
+  // Idempotency: if capture already settled this intent, return existing transaction
+  const { data: existingTx } = await supabase
     .from('payment_transactions')
-    .insert({
-      idempotency_key: idempotencyKey,
-      transaction_type: 'CREATOR_TIP',
-      status: 'COMPLETED',
-      payer_id: user.id,
-      recipient_id: targetCreatorId,
-      creator_id: targetCreatorId,
-      gross_amount_minor: amountMinor,
-      platform_fee_minor: platformFeeMinor,
-      net_amount_minor: netAmountMinor,
-      currency: currency.toUpperCase(),
-      settled_at: new Date().toISOString(),
-      metadata: {
-        message: message.trim() || null,
-        is_anonymous: Boolean(isAnonymous),
-      },
-    })
     .select('id')
-    .single();
-
-  if (txError || !transaction) {
-    return { success: false, error: txError?.message || 'Failed to record tip transaction.' };
-  }
-
-  // 4. Ensure Creator Ledger Account exists
-  let creatorAccountId: string | null = null;
-  const { data: existingCreatorLedger } = await supabase
-    .from('ledger_accounts')
-    .select('id')
-    .eq('owner_id', targetCreatorId)
-    .eq('account_type', 'creator_pending')
+    .eq('payment_intent_id', intent.id)
     .maybeSingle();
 
-  if (existingCreatorLedger) {
-    creatorAccountId = existingCreatorLedger.id;
-  } else {
-    const { data: newCreatorLedger } = await supabase
-      .from('ledger_accounts')
-      .insert({
-        owner_id: targetCreatorId,
-        account_type: 'creator_pending',
-        currency: currency.toUpperCase(),
-      })
-      .select('id')
-      .single();
-    if (newCreatorLedger) {
-      creatorAccountId = newCreatorLedger.id;
-    }
+  if (existingTx) {
+    revalidatePath('/creator-studio/monetization');
+    revalidatePath('/financial-center');
+    return {
+      success: true,
+      transactionId: existingTx.id,
+    };
   }
 
-  // 5. Ensure Payer Ledger Account exists
-  let payerAccountId: string | null = null;
-  const { data: existingPayerLedger } = await supabase
-    .from('ledger_accounts')
-    .select('id')
-    .eq('owner_id', user.id)
-    .eq('account_type', 'Payments_wallet')
-    .maybeSingle();
+  // 3. Tier-driven commission calculation via CommissionEngine
+  const creatorTierCode = await resolveCreatorTierCode(supabase, targetCreatorId);
+  const commissionEngine = new CommissionEngine();
+  const calc = commissionEngine.calculate({
+    grossMinor: amountMinor,
+    currency: currency.toUpperCase(),
+    sellerCategory: 'creator',
+    sellerTierCode: creatorTierCode,
+    productType: 'creator_tip',
+    processingCostBps: 0,
+    processingCostFixedMinor: 0,
+  });
 
-  if (existingPayerLedger) {
-    payerAccountId = existingPayerLedger.id;
-  } else {
-    const { data: newPayerLedger } = await supabase
-      .from('ledger_accounts')
-      .insert({
-        owner_id: user.id,
-        account_type: 'Payments_wallet',
-        currency: currency.toUpperCase(),
-      })
-      .select('id')
-      .single();
-    if (newPayerLedger) {
-      payerAccountId = newPayerLedger.id;
-    }
-  }
+  const platformFeeMinor = calc.commissionMinor;
+  const netAmountMinor = amountMinor - platformFeeMinor;
+  const idempotencyKey = input.idempotencyKey || `settle_intent_${intent.id}`;
 
-  // 6. Record paired double-entry ledger entries (Debits + Credits = 0)
-  if (creatorAccountId && payerAccountId) {
-    await supabase.from('ledger_entries').insert([
-      {
-        transaction_id: transaction.id,
-        account_id: creatorAccountId,
-        amount: netAmountMinor, // Positive Credit to creator
-        entry_type: 'CREDIT',
-        idempotency_key: `${idempotencyKey}_creator_credit`,
-        description: `Direct creator tip from fan: ${isAnonymous ? 'Anonymous' : user.id}`,
-      },
-      {
-        transaction_id: transaction.id,
-        account_id: payerAccountId,
-        amount: -amountMinor, // Negative Debit to payer
-        entry_type: 'DEBIT',
-        idempotency_key: `${idempotencyKey}_payer_debit`,
-        description: `Tip sent to creator ${targetCreatorId}`,
-      },
-    ]);
-  }
+  const ledgerService = new TransactionLedgerService();
+  const transaction = await ledgerService.recordTransaction(supabase, {
+    idempotencyKey,
+    transactionType: 'CREATOR_TIP',
+    payerId: user.id,
+    recipientId: targetCreatorId,
+    creatorId: targetCreatorId,
+    paymentIntentId: intent.id,
+    provider: intent.selected_provider || 'paypal',
+    providerTransactionId: intent.provider_transaction_id || intent.id,
+    grossAmountMinor: amountMinor,
+    platformFeeMinor,
+    processingFeeMinor: 0,
+    netAmountMinor,
+    currency: currency.toUpperCase(),
+    metadata: {
+      message: message.trim() || null,
+      is_anonymous: Boolean(isAnonymous),
+      creatorTierCode,
+    },
+    initialStatus: 'PENDING',
+  });
 
-  revalidatePath('/creator-studio/monetization');
-  revalidatePath('/financial-center');
+  await ledgerService.settleTransaction(supabase, transaction.id, {
+    providerTransactionId: intent.provider_transaction_id || intent.id,
+    sellerCategory: 'creator',
+    sellerTierCode: creatorTierCode,
+    productType: 'creator_tip',
+  });
+
+  safeRevalidatePath('/creator-studio/monetization');
+  safeRevalidatePath('/financial-center');
 
   return {
     success: true,
@@ -190,7 +205,14 @@ export async function subscribeToCreatorPlanAction(input: SubscribeToPlanInput):
   const { planId } = input;
   if (!planId) return { success: false, error: 'Subscription plan ID is required.' };
 
-  const supabase = await createSupabaseServerClient();
+  if (!input.paymentIntentId) {
+    return {
+      success: false,
+      error: 'Payment verification required. Please complete PayPal checkout first.',
+    };
+  }
+
+  const supabase = await createServiceSupabaseClient();
   if (!supabase) return { success: false, error: 'Database service unavailable.' };
 
   // 1. Fetch active subscription plan
@@ -212,110 +234,68 @@ export async function subscribeToCreatorPlanAction(input: SubscribeToPlanInput):
     return { success: false, error: 'You cannot subscribe to your own creator plan.' };
   }
 
-  // 2. Resolve creator account
-  const { data: creatorAcc } = await supabase
-    .from('creator_accounts')
-    .select('id')
-    .eq('profile_id', plan.creator_id)
+  // 2. Verify completed payment_intent
+  const { data: intent } = await supabase
+    .from('payment_intents')
+    .select('id, payer_id, creator_id, amount_minor, currency, status, selected_provider, provider_transaction_id')
+    .eq('id', input.paymentIntentId)
     .maybeSingle();
 
-  const creatorAccountId = creatorAcc?.id || null;
-
-  // 3. Upsert into subscriptions table
-  const durationDays = plan.billing_interval === 'annual' ? 365 : 30;
-  const now = new Date();
-  const periodEnd = new Date(now.getTime() + durationDays * 86400000);
-
-  const { data: subscription, error: subErr } = await supabase
-    .from('subscriptions')
-    .insert({
-      subscriber_id: user.id,
-      creator_account_id: creatorAccountId,
-      creator_subscription_plan_id: plan.id,
-      tier: plan.name,
-      price_minor: plan.price_minor,
-      currency: plan.currency || 'USD',
-      billing_source: 'card',
-      status: 'active',
-      current_period_start: now.toISOString(),
-      current_period_end: periodEnd.toISOString(),
-    })
-    .select('id')
-    .single();
-
-  if (subErr || !subscription) {
-    return { success: false, error: subErr?.message || 'Failed to create fan subscription.' };
+  if (!intent || intent.payer_id !== user.id || intent.status !== 'succeeded') {
+    return {
+      success: false,
+      error: 'Payment verification required: payment intent is missing or not completed.',
+    };
   }
 
-  // 4. Record transaction in payment_transactions
-  const idempotencyKey = input.idempotencyKey || `sub_${user.id}_${plan.id}_${Date.now()}`;
-  const platformFeeMinor = Math.round(plan.price_minor * 0.05);
-  const netAmountMinor = plan.price_minor - platformFeeMinor;
+  if (Number(intent.amount_minor) !== Number(plan.price_minor)) {
+    return {
+      success: false,
+      error: 'Payment verification failed: plan price does not match completed payment.',
+    };
+  }
 
-  const { data: transaction } = await supabase
+  if (intent.creator_id && intent.creator_id !== plan.creator_id) {
+    return {
+      success: false,
+      error: 'Payment verification failed: creator does not match completed payment.',
+    };
+  }
+
+  const { data: existingTx } = await supabase
     .from('payment_transactions')
-    .insert({
-      idempotency_key: idempotencyKey,
-      transaction_type: 'CREATOR_SUBSCRIPTION',
-      status: 'COMPLETED',
-      payer_id: user.id,
-      recipient_id: plan.creator_id,
-      creator_id: plan.creator_id,
-      gross_amount_minor: plan.price_minor,
-      platform_fee_minor: platformFeeMinor,
-      net_amount_minor: netAmountMinor,
-      currency: plan.currency || 'USD',
-      settled_at: now.toISOString(),
-      metadata: {
-        plan_id: plan.id,
-        plan_name: plan.name,
-      },
-    })
     .select('id')
-    .single();
-
-  // 5. Create double-entry ledger records
-  const { data: creatorLedger } = await supabase
-    .from('ledger_accounts')
-    .select('id')
-    .eq('owner_id', plan.creator_id)
-    .eq('account_type', 'creator_pending')
+    .eq('payment_intent_id', intent.id)
     .maybeSingle();
 
-  const { data: payerLedger } = await supabase
-    .from('ledger_accounts')
-    .select('id')
-    .eq('owner_id', user.id)
-    .eq('account_type', 'Payments_wallet')
-    .maybeSingle();
+  const actRes = await activateCreatorFanSubscription(supabase, {
+    planId: plan.id,
+    userId: user.id,
+    providerSubscriptionId: intent.provider_transaction_id || intent.id,
+    provider: intent.selected_provider || 'paypal',
+    idempotencyKey: input.idempotencyKey || `settle_intent_${intent.id}`,
+    paymentIntentId: intent.id,
+    skipLedger: Boolean(existingTx),
+  });
 
-  if (transaction && creatorLedger && payerLedger) {
-    await supabase.from('ledger_entries').insert([
-      {
-        transaction_id: transaction.id,
-        account_id: creatorLedger.id,
-        amount: netAmountMinor,
-        entry_type: 'CREDIT',
-        idempotency_key: `${idempotencyKey}_creator_credit`,
-        description: `Fan subscription payment for ${plan.name}`,
-      },
-      {
-        transaction_id: transaction.id,
-        account_id: payerLedger.id,
-        amount: -plan.price_minor,
-        entry_type: 'DEBIT',
-        idempotency_key: `${idempotencyKey}_payer_debit`,
-        description: `Subscription fee for ${plan.name}`,
-      },
-    ]);
+  if (!actRes.activated) {
+    return { success: false, error: actRes.error || 'Failed to activate fan subscription.' };
   }
 
-  revalidatePath('/creator-studio/monetization');
-  revalidatePath('/financial-center/subscriptions');
+  const { data: subscriptionRow } = await supabase
+    .from('subscriptions')
+    .select('id')
+    .eq('subscriber_id', user.id)
+    .eq('creator_subscription_plan_id', plan.id)
+    .maybeSingle();
+
+  safeRevalidatePath('/creator-studio/monetization');
+  safeRevalidatePath('/financial-center/subscriptions');
 
   return {
     success: true,
-    subscriptionId: subscription.id,
+    subscriptionId: subscriptionRow?.id,
+    transactionId: existingTx?.id || actRes.transactionId || undefined,
   };
 }
 
@@ -323,8 +303,28 @@ export async function cancelCreatorSubscriptionAction(subscriptionId: string): P
   const user = await getCurrentUser();
   if (!user) return { success: false, error: 'Sign in to cancel subscriptions.' };
 
-  const supabase = await createSupabaseServerClient();
+  const supabase = await createServiceSupabaseClient();
   if (!supabase) return { success: false, error: 'Database service unavailable.' };
+
+  const { data: sub, error: fetchErr } = await supabase
+    .from('subscriptions')
+    .select('id, subscriber_id, paypal_subscription_id, status')
+    .eq('id', subscriptionId)
+    .eq('subscriber_id', user.id)
+    .maybeSingle();
+
+  if (fetchErr || !sub) {
+    return { success: false, error: fetchErr?.message || 'Subscription not found or unauthorized.' };
+  }
+
+  if (sub.paypal_subscription_id) {
+    const adapter = new PayPalAdapter();
+    if (adapter.isConfigured) {
+      await adapter
+        .cancelSubscription(sub.paypal_subscription_id, 'Subscriber requested cancellation on TUKUBI')
+        .catch(() => ({}));
+    }
+  }
 
   const { error } = await supabase
     .from('subscriptions')
@@ -336,7 +336,7 @@ export async function cancelCreatorSubscriptionAction(subscriptionId: string): P
     return { success: false, error: error.message };
   }
 
-  revalidatePath('/financial-center/subscriptions');
+  safeRevalidatePath('/financial-center/subscriptions');
   return { success: true };
 }
 
@@ -485,9 +485,10 @@ export async function requestCreatorPayoutAction(formData: FormData): Promise<Cr
     };
   }
 
-  // 3. Queue payout
+  // 3. Queue payout via service client (public.payouts is service-role-only under RLS)
+  const serviceSupabase = (await createServiceSupabaseClient()) || supabase;
   const idempotencyKey = `payout_${user.id}_${Date.now()}`;
-  const { data: payout, error: payoutErr } = await supabase
+  const { data: payout, error: payoutErr } = await serviceSupabase
     .from('payouts')
     .insert({
       creator_account_id: creatorAcc.id,

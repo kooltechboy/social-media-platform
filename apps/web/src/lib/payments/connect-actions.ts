@@ -1,6 +1,6 @@
 'use server';
 
-import { StripeAdapter } from '@caribbean/payments';
+import { StripeAdapter, isStripeFeatureEnabled } from '@caribbean/payments';
 import { getCurrentUser, createSupabaseServerClient } from '../supabase/server';
 
 export interface ConnectOnboardingResult {
@@ -29,6 +29,13 @@ export async function createStripeConnectOnboardingAction(params?: {
 }): Promise<ConnectOnboardingResult> {
   const user = await getCurrentUser();
   if (!user) return { success: false, error: 'Unauthorized' };
+
+  if (!isStripeFeatureEnabled()) {
+    return {
+      success: false,
+      error: 'Stripe Connect onboarding is disabled while PayPal is the primary payout rail. Configure PayPal payouts in Financial Center.',
+    };
+  }
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { success: false, error: 'Database service unavailable' };
@@ -97,6 +104,16 @@ export async function getMerchantPayoutStatusAction(): Promise<PayoutStatusResul
   const user = await getCurrentUser();
   if (!user) {
     return { connected: false, payoutsEnabled: false, chargesEnabled: false, detailsSubmitted: false, error: 'Unauthorized' };
+  }
+
+  if (!isStripeFeatureEnabled()) {
+    return {
+      connected: false,
+      payoutsEnabled: false,
+      chargesEnabled: false,
+      detailsSubmitted: false,
+      error: 'Stripe Connect is disabled while PayPal is the primary payout rail.',
+    };
   }
 
   const supabase = await createSupabaseServerClient();

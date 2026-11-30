@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ProviderRegistry, TransactionLedgerService, type TransactionType } from '@caribbean/payments';
 import { createServiceSupabaseClient, getCurrentUser } from '@/lib/supabase/server';
+import {
+  activateCreatorFanSubscription,
+  activatePlatformSubscription,
+  resolveCreatorTierCode,
+} from '@/lib/payments/subscription-sync';
 
 export async function POST(request: NextRequest) {
   try {
@@ -101,6 +106,10 @@ export async function POST(request: NextRequest) {
     }
 
     // 4. Record & Settle in Immutable Transaction Ledger (canonical intent-scoped idempotency key)
+    const sellerTierCode = intent.creator_id
+      ? await resolveCreatorTierCode(supabase, intent.creator_id)
+      : undefined;
+
     const ledgerService = new TransactionLedgerService();
     const tx = await ledgerService.recordTransaction(supabase, {
       idempotencyKey: `settle_intent_${intent.id}`,
@@ -119,6 +128,7 @@ export async function POST(request: NextRequest) {
         paypalOrderId: token,
         paypalCaptureId: authoritativeCaptureId,
         payerEmail: captureResult.payer?.email_address,
+        sellerTierCode,
       },
       initialStatus: 'PENDING',
     });
@@ -132,7 +142,8 @@ export async function POST(request: NextRequest) {
         : productType === 'business_ad'
         ? 'business'
         : 'user',
-      productType,
+      sellerTierCode,
+      productType: intent.creator_id ? 'creator_tip' : productType,
     });
 
     // 5. Update Intent status
@@ -145,6 +156,14 @@ export async function POST(request: NextRequest) {
       .eq('id', intent.id);
 
     // 6. Fulfill Order, Subscription, or Ad Campaign
+    const resolvedTierId =
+      intent.tier_id ||
+      intent.metadata?.tierId ||
+      (referenceType === 'subscription' && !intent.creator_id ? referenceId : null);
+    const resolvedPlanId =
+      intent.metadata?.planId ||
+      (referenceType === 'subscription' && intent.creator_id ? referenceId : null);
+
     if (referenceType === 'order' && referenceId) {
       await supabase
         .from('orders')
@@ -170,56 +189,45 @@ export async function POST(request: NextRequest) {
           })
           .eq('id', campaign.id);
       }
-    } else if (intent.reference_type === 'subscription' && intent.reference_id) {
-      const now = new Date();
-      const periodEnd = new Date(now.getTime() + 30 * 86400000).toISOString();
-
-      if (intent.creator_id) {
-        // Creator fan subscription
-        // First resolve creator_account_id
-        const { data: creatorAcc } = await supabase
-          .from('creator_accounts')
-          .select('id')
-          .eq('profile_id', intent.creator_id)
-          .maybeSingle();
-
-        if (creatorAcc) {
-          await supabase.from('subscriptions').upsert({
-            creator_account_id: creatorAcc.id,
-            subscriber_id: intent.payer_id,
-            tier: 'plus',
-            price_minor: intent.amount_minor,
-            currency: intent.currency,
-            billing_source: 'paypal',
-            status: 'active',
-            creator_subscription_plan_id: intent.reference_id,
-            paypal_subscription_id: captureResult.id,
-            current_period_end: periodEnd,
-          }, { onConflict: 'creator_account_id,subscriber_id' });
+    } else if (referenceType === 'subscription' && (resolvedTierId || resolvedPlanId)) {
+      if (intent.creator_id && resolvedPlanId) {
+        await activateCreatorFanSubscription(supabase, {
+          planId: resolvedPlanId,
+          userId: intentPayerId,
+          providerSubscriptionId: authoritativeCaptureId,
+          provider: 'paypal',
+          paymentIntentId: intent.id,
+          skipLedger: true,
+        });
+      } else if (resolvedTierId) {
+        let resolvedBusinessId: string | null = null;
+        if (intent.metadata?.businessSlug) {
+          const { data: biz } = await supabase
+            .from('businesses')
+            .select('id, owner_id')
+            .eq('slug', intent.metadata.businessSlug)
+            .maybeSingle();
+          if (biz && biz.owner_id === intentPayerId) {
+            resolvedBusinessId = biz.id;
+          }
         }
-      } else {
-        // TUKUBI platform subscription
-        const tierId = intent.reference_id;
-        await supabase.from('commercial_subscriptions').upsert({
-          subscriber_id: intent.payer_id,
-          target_type: tierId.startsWith('seller_') || tierId.startsWith('business_') ? 'business' : (tierId.startsWith('creator_') ? 'creator' : 'user'),
-          target_id: intent.payer_id,
-          tier_id: tierId,
-          billing_interval: 'monthly',
-          price_minor: intent.amount_minor,
-          currency: intent.currency,
-          status: 'active',
-          payment_provider: 'paypal',
-          provider_subscription_id: captureResult.id,
-          current_period_start: now.toISOString(),
-          current_period_end: periodEnd,
-        }, { onConflict: 'target_type,target_id' });
+
+        await activatePlatformSubscription(supabase, {
+          tierId: resolvedTierId,
+          userId: intentPayerId,
+          providerSubscriptionId: authoritativeCaptureId,
+          provider: 'paypal',
+          businessId: resolvedBusinessId,
+          billingInterval: intent.metadata?.isAnnual ? 'annual' : 'monthly',
+          paymentIntentId: intent.id,
+          skipLedger: true,
+        });
       }
     }
 
     return NextResponse.json({
       success: true,
-      captureId: captureResult.id,
+      captureId: authoritativeCaptureId,
       transactionId: tx.id,
       status: 'succeeded',
     });

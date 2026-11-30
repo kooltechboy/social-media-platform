@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import {
   PaymentPolicyEngine,
-  CommissionEngine,
   PaymentIntentService,
   ProviderRegistry,
-  type AccountCategory,
+  isStripeFeatureEnabled,
   type ProductType,
 } from '@caribbean/payments';
 import { getCurrentUser, createServiceSupabaseClient } from '@/lib/supabase/server';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
   try {
@@ -152,7 +154,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Free items do not require financial checkout.' }, { status: 400 });
     }
 
-    // 4. Run Policy Routing Engine
+    // 4. Run Policy Routing Engine (PayPal primary, Stripe gated on ENABLE_STRIPE=true)
+    if (requestedProvider === 'stripe' && !isStripeFeatureEnabled()) {
+      return NextResponse.json(
+        { error: 'Stripe checkout is currently disabled. Please complete payment with PayPal.' },
+        { status: 422 }
+      );
+    }
+
     const policy = new PaymentPolicyEngine();
     const policyDecision = policy.decide({
       countryIso: 'US', // default or resolved from user profile
@@ -161,13 +170,18 @@ export async function POST(request: NextRequest) {
       amountMinor: grossAmountMinor,
     });
 
-    if (!policyDecision.compliant || policyDecision.permittedProviders.length === 0) {
+    const stripeEnabled = isStripeFeatureEnabled();
+    const permittedProviders = policyDecision.permittedProviders.filter(
+      (p) => p !== 'stripe' || stripeEnabled
+    );
+
+    if (!policyDecision.compliant || permittedProviders.length === 0) {
       return NextResponse.json({ error: policyDecision.reason || 'Payment method not permitted for this item' }, { status: 422 });
     }
 
-    const selectedProvider = requestedProvider && policyDecision.permittedProviders.includes(requestedProvider)
+    const selectedProvider = requestedProvider && permittedProviders.includes(requestedProvider)
       ? requestedProvider
-      : policyDecision.permittedProviders[0];
+      : permittedProviders[0];
 
     // 5. Create Payment Intent
     const intentService = new PaymentIntentService();
@@ -181,20 +195,35 @@ export async function POST(request: NextRequest) {
       productType: resolvedProductType,
       idempotencyKey,
       selectedProvider,
-      selectedMethodKind: policyDecision.selectedMethodKinds[0] || 'card',
+      selectedMethodKind: selectedProvider === 'paypal' ? 'paypal' : (policyDecision.selectedMethodKinds[0] || 'card'),
       seenIdempotencyKeys: seenKeys,
       merchantId: resolvedSellerId || undefined,
       creatorId: resolvedCreatorId || undefined,
     });
 
+    const dbIntentId = randomUUID();
+    const rawReferenceId = productId || planId || campaignId || body.referenceId || null;
+    const safeReferenceId =
+      typeof rawReferenceId === 'string' && UUID_REGEX.test(rawReferenceId) ? rawReferenceId : null;
+    const intentMetadata = {
+      productType: resolvedProductType,
+      tierId: tierId || null,
+      planId: planId || null,
+      campaignId: campaignId || body.referenceId || null,
+      businessSlug: body.businessSlug || null,
+      isAnnual: Boolean(isAnnual),
+    };
+
     const { data: dbIntent, error: intentError } = await supabase
       .from('payment_intents')
       .insert({
-        id: intent.id,
+        id: dbIntentId,
         payer_id: intent.payerId,
         product_type: intent.productType,
         reference_type: productId ? 'order' : (tierId || planId ? 'subscription' : (campaignId || productType === 'business_ad' ? 'ad_campaign' : 'tip')),
-        reference_id: productId || tierId || planId || campaignId || body.referenceId || null,
+        reference_id: safeReferenceId,
+        tier_id: tierId || null,
+        metadata: intentMetadata,
         amount_minor: intent.amountMinor,
         currency: intent.currency,
         status: 'requires_payment',
@@ -211,30 +240,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to initiate payment intent' }, { status: 500 });
     }
 
+    const persistedIntentId = dbIntent?.id || dbIntentId;
+
     // 6. Invoke Payment Provider Adapter
     const registry = new ProviderRegistry();
     const adapter = registry.get(selectedProvider);
 
     const isAd = Boolean(campaignId || productType === 'business_ad');
-    const adReturnUrl = `${request.nextUrl.origin}/ads?checkout=success&intentId=${intent.id}&campaignId=${campaignId || body.referenceId}`;
+    const adReturnUrl = `${request.nextUrl.origin}/ads?checkout=success&intentId=${persistedIntentId}&campaignId=${campaignId || body.referenceId}`;
     const adCancelUrl = `${request.nextUrl.origin}/ads?checkout=cancelled&campaignId=${campaignId || body.referenceId}`;
 
     const chargeResult = await adapter.charge({
       amountMinor: grossAmountMinor,
       currency: resolvedCurrency,
-      idempotencyKey: intent.id,
+      idempotencyKey: persistedIntentId,
       customerEmail: user.email || undefined,
-      returnUrl: returnUrl || (isAd ? adReturnUrl : `${request.nextUrl.origin}/financial-center/transactions?status=success&intentId=${intent.id}`),
+      returnUrl: returnUrl || (isAd ? adReturnUrl : `${request.nextUrl.origin}/financial-center/transactions?status=success&intentId=${persistedIntentId}`),
       cancelUrl: cancelUrl || (isAd ? adCancelUrl : `${request.nextUrl.origin}/financial-center?status=cancelled`),
       metadata: {
-        intentId: intent.id,
+        intentId: persistedIntentId,
         payerId: user.id,
         itemDescription,
       },
     });
 
     if (!chargeResult.success) {
-      await supabase.from('payment_intents').update({ status: 'failed' }).eq('id', intent.id);
+      await supabase.from('payment_intents').update({ status: 'failed' }).eq('id', persistedIntentId);
       return NextResponse.json({ error: chargeResult.errorMessage || 'Provider transaction initiation failed' }, { status: 400 });
     }
 
@@ -246,7 +277,7 @@ export async function POST(request: NextRequest) {
           provider_transaction_id: chargeResult.providerTransactionId,
           status: chargeResult.status === 'succeeded' ? 'succeeded' : 'requires_action',
         })
-        .eq('id', intent.id);
+        .eq('id', persistedIntentId);
     }
 
     // 7. Return provider approval URL / client secret to frontend
@@ -257,7 +288,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      intentId: intent.id,
+      intentId: persistedIntentId,
       provider: selectedProvider,
       transactionId: chargeResult.providerTransactionId,
       status: chargeResult.status,

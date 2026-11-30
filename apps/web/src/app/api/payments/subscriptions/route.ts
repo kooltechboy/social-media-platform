@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ProviderRegistry } from '@caribbean/payments';
+import {
+  ProviderRegistry,
+  resolvePayPalPlanId,
+  PAYPAL_PLAN_ENV_MAP,
+} from '@caribbean/payments';
 import { getCurrentUser, createServiceSupabaseClient } from '@/lib/supabase/server';
+import {
+  BUSINESS_SYNCED_TIERS,
+  resolveOwnedBusinessId,
+} from '@/lib/payments/subscription-sync';
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,7 +18,16 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { planId, tierId, returnUrl, cancelUrl } = body;
+    const {
+      planId,
+      tierId,
+      businessSlug,
+      billingInterval = 'monthly',
+      returnUrl,
+      cancelUrl,
+    } = body;
+    const normalizedInterval: 'monthly' | 'annual' =
+      billingInterval === 'annual' ? 'annual' : 'monthly';
 
     const supabase = await createServiceSupabaseClient();
     if (!supabase) {
@@ -32,20 +49,54 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Tier configuration not found' }, { status: 404 });
       }
 
+      let ownedBusinessId: string | null = null;
+      if (businessSlug) {
+        const { data: business, error: bizErr } = await supabase
+          .from('businesses')
+          .select('id, owner_id')
+          .eq('slug', businessSlug)
+          .maybeSingle();
+
+        if (bizErr || !business) {
+          return NextResponse.json({ error: 'Business page not found' }, { status: 404 });
+        }
+        if (business.owner_id !== user.id) {
+          return NextResponse.json(
+            { error: 'Forbidden: you do not own this business page.' },
+            { status: 403 }
+          );
+        }
+        ownedBusinessId = business.id;
+      }
+
       if (adapter.createSubscription && adapter.isConfigured) {
-        const paypalPlanId = tier.paypal_plan_id || tier.id;
+        const envVar = PAYPAL_PLAN_ENV_MAP[tier.id];
+        const hasEnvOverride = Boolean(
+          envVar && typeof process !== 'undefined' && process.env?.[envVar]?.trim()
+        );
+        const paypalPlanId = hasEnvOverride
+          ? resolvePayPalPlanId(tier.id)
+          : resolvePayPalPlanId(tier.paypal_plan_id || tier.id);
+
+        const customId = `tukubi|${tier.id}|${user.id}|${ownedBusinessId || 'none'}`;
         const subResult = await adapter.createSubscription({
           planId: paypalPlanId,
           subscriberId: user.id,
           subscriberEmail: user.email,
           returnUrl: returnUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=active`,
           cancelUrl: cancelUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=cancelled`,
-          customId: `tukubi_${tier.id}_${user.id}`,
+          customId,
         });
 
         if (!subResult.success) {
           return NextResponse.json({ error: subResult.errorMessage || 'Failed to initialize subscription' }, { status: 400 });
         }
+
+        const priceMinor =
+          normalizedInterval === 'annual'
+            ? Number(tier.price_minor_annual ?? tier.price_minor_monthly ?? 0)
+            : Number(tier.price_minor_monthly ?? 0);
+        const periodDays = normalizedInterval === 'annual' ? 365 : 30;
 
         // Record pending commercial subscription
         await supabase.from('commercial_subscriptions').upsert({
@@ -53,14 +104,14 @@ export async function POST(request: NextRequest) {
           target_type: tier.account_category,
           target_id: user.id,
           tier_id: tier.id,
-          billing_interval: 'monthly',
-          price_minor: tier.price_minor_monthly,
-          currency: tier.currency,
+          billing_interval: normalizedInterval,
+          price_minor: priceMinor,
+          currency: tier.currency || 'USD',
           status: 'trialing',
           payment_provider: 'paypal',
           provider_subscription_id: subResult.providerSubscriptionId,
           current_period_start: new Date().toISOString(),
-          current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(),
+          current_period_end: new Date(Date.now() + periodDays * 86400000).toISOString(),
         }, { onConflict: 'target_type,target_id' });
 
         return NextResponse.json({
@@ -102,7 +153,10 @@ export async function POST(request: NextRequest) {
             paypalPlanId = planRes.providerPlanId;
             await supabase
               .from('creator_subscription_plans')
-              .update({ paypal_plan_id: paypalPlanId })
+              .update({
+                paypal_plan_id: paypalPlanId,
+                paypal_product_id: planRes.providerProductId || null,
+              })
               .eq('id', plan.id);
           }
         }
@@ -113,7 +167,7 @@ export async function POST(request: NextRequest) {
           subscriberEmail: user.email,
           returnUrl: returnUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=active`,
           cancelUrl: cancelUrl || `${request.nextUrl.origin}/financial-center/subscriptions?status=cancelled`,
-          customId: `creator_${plan.id}_${user.id}`,
+          customId: `creator|${plan.id}|${user.id}`,
         });
 
         if (!subResult.success) {
@@ -177,10 +231,21 @@ export async function DELETE(request: NextRequest) {
         }
       }
 
+      const nowIso = new Date().toISOString();
       await supabase
         .from('commercial_subscriptions')
-        .update({ status: 'canceled', cancel_at_period_end: true, updated_at: new Date().toISOString() })
+        .update({ status: 'canceled', cancel_at_period_end: true, updated_at: nowIso })
         .eq('id', subscriptionId);
+
+      if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
+        const bizId = await resolveOwnedBusinessId(supabase, user.id);
+        if (bizId) {
+          await supabase
+            .from('business_subscriptions')
+            .update({ status: 'cancelled', cancel_at_period_end: true, updated_at: nowIso })
+            .eq('business_id', bizId);
+        }
+      }
 
       return NextResponse.json({ success: true, message: 'Subscription canceled' });
     }

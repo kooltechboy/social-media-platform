@@ -58,7 +58,7 @@ export default async function AdminRevenueCenterPage({
 
   let txQuery = supabase
     .from('payment_transactions')
-    .select('id, transaction_type, amount_minor, fee_amount_minor, net_amount_minor, currency, provider, state, model_type, created_at')
+    .select('id, transaction_type, gross_amount_minor, platform_fee_minor, processing_fee_minor, net_amount_minor, currency, provider, status, created_at')
     .order('created_at', { ascending: false });
 
   if (dateFilter) {
@@ -66,12 +66,13 @@ export default async function AdminRevenueCenterPage({
     txQuery = txQuery.gte('created_at', dateFilter);
   }
 
-  const [snapshotsRes, txRes, tiersRes, rulesRes, subsRes, intentsRes] = await Promise.all([
+  const [snapshotsRes, txRes, tiersRes, rulesRes, subsRes, commSubsRes, intentsRes] = await Promise.all([
     snapshotsQuery,
     txQuery,
     supabase.from('monetization_tier_configs').select('*').order('created_at'),
     supabase.from('commission_rules').select('*').order('created_at', { ascending: false }),
-    supabase.from('business_subscriptions').select('id, plan_id, status, created_at').eq('status', 'active'),
+    supabase.from('business_subscriptions').select('id, business_id, plan_id, status, created_at, businesses(owner_id)').eq('status', 'active'),
+    supabase.from('commercial_subscriptions').select('id, subscriber_id, target_type, tier_id, billing_interval, price_minor, status, created_at').eq('status', 'active'),
     supabase.from('payment_intents').select('amount_minor, status, created_at').eq('status', 'succeeded'),
   ]);
 
@@ -80,6 +81,7 @@ export default async function AdminRevenueCenterPage({
   const tiers = (tiersRes.data ?? []) as any[];
   const rules = (rulesRes.data ?? []) as any[];
   const activeSubs = (subsRes.data ?? []) as any[];
+  const activeCommSubs = (commSubsRes.data ?? []) as any[];
   const succeededIntents = (intentsRes.data ?? []) as any[];
 
   // Dynamic Tier Pricing Map from DB (monetization_tier_configs)
@@ -88,15 +90,16 @@ export default async function AdminRevenueCenterPage({
     tierPriceMap[t.id] = t.price_minor_monthly ?? 0;
   }
 
-  // 1. Segregate Model A vs Model B from payment_transactions
-  const completedTxs = paymentTxs.filter((tx) => tx.state === 'COMPLETED');
-  const modelATxs = completedTxs.filter((tx) => tx.model_type === 'MODEL_A');
-  const modelBTxs = completedTxs.filter((tx) => tx.model_type === 'MODEL_B');
+  // 1. Segregate Model A vs Model B from payment_transactions (00083 schema)
+  const MODEL_A_TYPES = new Set(['TUKUBI_SUBSCRIPTION', 'AD_PAYMENT', 'BOOST_PAYMENT']);
+  const completedTxs = paymentTxs.filter((tx) => tx.status === 'COMPLETED');
+  const modelATxs = completedTxs.filter((tx) => MODEL_A_TYPES.has(tx.transaction_type));
+  const modelBTxs = completedTxs.filter((tx) => !MODEL_A_TYPES.has(tx.transaction_type));
 
-  const modelAGrossMinor = modelATxs.reduce((sum, tx) => sum + (tx.amount_minor || 0), 0);
-  const modelBGrossMinor = modelBTxs.reduce((sum, tx) => sum + (tx.amount_minor || 0), 0);
-  const modelBFeesMinor = modelBTxs.reduce((sum, tx) => sum + (tx.fee_amount_minor || 0), 0);
-  const modelBNetMinor = modelBTxs.reduce((sum, tx) => sum + (tx.net_amount_minor || 0), 0);
+  const modelAGrossMinor = modelATxs.reduce((sum, tx) => sum + Number(tx.gross_amount_minor || 0), 0);
+  const modelBGrossMinor = modelBTxs.reduce((sum, tx) => sum + Number(tx.gross_amount_minor || 0), 0);
+  const modelBFeesMinor = modelBTxs.reduce((sum, tx) => sum + Number(tx.platform_fee_minor || 0), 0);
+  const modelBNetMinor = modelBTxs.reduce((sum, tx) => sum + Number(tx.net_amount_minor || 0), 0);
 
   // 2. Gross Merchandise Value (GMV)
   const gmvFromSnapshots = snapshots.reduce((sum, s) => sum + (s.gross_amount_minor || 0), 0);
@@ -108,8 +111,22 @@ export default async function AdminRevenueCenterPage({
   const totalFixedFeesMinor = snapshots.reduce((sum, s) => sum + (s.fixed_platform_fee_minor || 0), 0);
   const totalRefundedCommissionsMinor = snapshots.reduce((sum, s) => sum + (s.commission_refunded_minor || 0), 0);
 
-  // 4. Platform Subscription MRR from active commercial subscriptions
-  const mrrMinor = activeSubs.reduce((sum, sub) => sum + (tierPriceMap[sub.plan_id] ?? 0), 0);
+  // 4. Platform Subscription MRR from active commercial_subscriptions + unlinked business_subscriptions
+  const commOwnerTierKeys = new Set(activeCommSubs.map((s) => `${s.subscriber_id}:${s.tier_id}`));
+  const commMrrMinor = activeCommSubs.reduce((sum, sub) => {
+    const rawPrice = Number(sub.price_minor ?? tierPriceMap[sub.tier_id] ?? 0);
+    return sum + (sub.billing_interval === 'annual' ? Math.round(rawPrice / 12) : rawPrice);
+  }, 0);
+  const extraBusinessSubs = activeSubs.filter((sub) => {
+    const ownerId = sub.businesses?.owner_id;
+    return !ownerId || !commOwnerTierKeys.has(`${ownerId}:${sub.plan_id}`);
+  });
+  const bizOnlyMrrMinor = extraBusinessSubs.reduce(
+    (sum, sub) => sum + (tierPriceMap[sub.plan_id] ?? 0),
+    0
+  );
+  const mrrMinor = commMrrMinor + bizOnlyMrrMinor;
+  const activeSubCount = activeCommSubs.length + extraBusinessSubs.length;
   const arrMinor = mrrMinor * 12;
 
   // 5. Total TUKUBI Net Retained Revenue
@@ -301,7 +318,7 @@ export default async function AdminRevenueCenterPage({
             <Repeat className="w-4 h-4 text-brand-goldenHour" />
           </div>
           <p className="text-2xl font-black text-brand-sandstone">{fmt(mrrMinor)}</p>
-          <p className="text-[11px] text-brand-sandstone/60">ARR: <strong className="text-white">{fmt(arrMinor)}</strong> ({activeSubs.length} active plans)</p>
+          <p className="text-[11px] text-brand-sandstone/60">ARR: <strong className="text-white">{fmt(arrMinor)}</strong> ({activeSubCount} active plans)</p>
         </div>
 
         {/* Platform & Service Fees */}

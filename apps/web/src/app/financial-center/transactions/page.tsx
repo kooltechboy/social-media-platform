@@ -21,7 +21,7 @@ export default async function TransactionsPage() {
   const [payTxRes, accountsRes] = await Promise.all([
     supabase
       .from('payment_transactions')
-      .select('id, transaction_type, amount_minor, fee_amount_minor, net_amount_minor, currency, provider, state, model_type, payer_id, recipient_id, created_at')
+      .select('id, transaction_type, gross_amount_minor, platform_fee_minor, processing_fee_minor, net_amount_minor, currency, provider, status, payer_id, recipient_id, created_at')
       .or(`payer_id.eq.${user.id},recipient_id.eq.${user.id}`)
       .order('created_at', { ascending: false })
       .limit(50),
@@ -31,16 +31,17 @@ export default async function TransactionsPage() {
       .eq('owner_id', user.id),
   ]);
 
+  const MODEL_A_TYPES = new Set(['TUKUBI_SUBSCRIPTION', 'AD_PAYMENT', 'BOOST_PAYMENT']);
   const paymentTransactions: PaymentTransactionView[] = (payTxRes.data ?? []).map((t: any) => ({
     id: t.id,
     transactionType: t.transaction_type,
-    amountMinor: Number(t.amount_minor || 0),
-    feeAmountMinor: Number(t.fee_amount_minor || 0),
+    amountMinor: Number(t.gross_amount_minor || 0),
+    feeAmountMinor: Number(t.platform_fee_minor || 0) + Number(t.processing_fee_minor || 0),
     netAmountMinor: Number(t.net_amount_minor || 0),
     currency: t.currency || 'USD',
     provider: t.provider || 'paypal',
-    state: t.state || 'COMPLETED',
-    modelType: (t.model_type as any) || 'MODEL_A',
+    state: t.status || 'COMPLETED',
+    modelType: MODEL_A_TYPES.has(t.transaction_type) ? 'MODEL_A' : 'MODEL_B',
     role: t.payer_id === user.id ? 'PAYER' : 'RECIPIENT',
     createdAt: t.created_at,
   }));
