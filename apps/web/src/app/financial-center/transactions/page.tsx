@@ -7,10 +7,16 @@ import TransactionHistoryTable, {
   type TransactionEntryView,
   type PaymentTransactionView,
 } from '../../../components/financial-center/transaction-history-table';
+import PaypalReturnSync from '../../../components/financial-center/paypal-return-sync';
 
 export const dynamic = 'force-dynamic';
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ status?: string; intentId?: string; token?: string }>;
+}) {
+  const params = searchParams ? await searchParams : {};
   const user = await getCurrentUser();
   if (!user) return null;
 
@@ -81,9 +87,17 @@ export default async function TransactionsPage() {
   }
 
   return (
-    <TransactionHistoryTable
-      paymentTransactions={paymentTransactions}
-      entries={entries}
-    />
+    <div className="space-y-6">
+      <PaypalReturnSync
+        mode="capture"
+        intentId={params.intentId}
+        token={params.token}
+        returnStatus={params.status}
+      />
+      <TransactionHistoryTable
+        paymentTransactions={paymentTransactions}
+        entries={entries}
+      />
+    </div>
   );
 }

@@ -63,7 +63,7 @@ export function FinancialCenterScreen({ navigation: _navigation }: any) {
 
   // Connect Account Modal
   const [connectModalVisible, setConnectModalVisible] = useState(false);
-  const [selectedProvider, setSelectedProvider] = useState<'stripe' | 'wipay' | 'cxpay' | 'paypal'>('stripe');
+  const [selectedProvider, setSelectedProvider] = useState<'paypal' | 'wipay' | 'cxpay' | 'stripe'>('paypal');
   const [accountIdentifier, setAccountIdentifier] = useState('');
   const [savingConnection, setSavingConnection] = useState(false);
 
@@ -322,7 +322,7 @@ export function FinancialCenterScreen({ navigation: _navigation }: any) {
             • <Text style={styles.complianceBold}>Digital Goods &amp; Creator Tips:</Text> Routed strictly through Apple In-App Purchase / Google Play Billing on mobile devices.
           </Text>
           <Text style={styles.complianceText}>
-            • <Text style={styles.complianceBold}>Marketplace &amp; Seller Payouts:</Text> Direct merchant settlements via verified Caribbean processors (WiPay, CX Pay), Stripe Connect, or local bank ACH.
+            • <Text style={styles.complianceBold}>Marketplace &amp; Seller Payouts:</Text> Direct merchant settlements via PayPal, verified Caribbean processors (WiPay, CX Pay), authorized card rails, or local bank ACH.
           </Text>
         </View>
 
@@ -342,7 +342,7 @@ export function FinancialCenterScreen({ navigation: _navigation }: any) {
               </View>
               <Text style={styles.emptyCardTitle}>No Payment Methods Connected</Text>
               <Text style={styles.emptyCardSub}>
-                Connect WiPay, CX Pay, or Stripe to receive marketplace payouts and creator settlements.
+                Connect PayPal, WiPay, CX Pay, or Stripe to receive marketplace payouts and creator settlements.
               </Text>
               <TouchableOpacity
                 style={styles.connectRailBtn}
@@ -484,7 +484,7 @@ export function FinancialCenterScreen({ navigation: _navigation }: any) {
 
             <Text style={styles.inputLabel}>Select Payment Institution / Gateway</Text>
             <View style={styles.providerPicker}>
-              {(['stripe', 'wipay', 'cxpay', 'paypal'] as const).map((prov) => (
+              {(['paypal', 'wipay', 'cxpay', 'stripe'] as const).map((prov) => (
                 <TouchableOpacity
                   key={prov}
                   style={[styles.providerBtn, selectedProvider === prov && styles.providerBtnActive]}

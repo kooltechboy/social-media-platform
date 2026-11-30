@@ -2196,3 +2196,344 @@ describe('Sub-Project 3 Task 2 — Hardened Checkout, Subscription Confirmation,
   });
 });
 
+describe('Sub-Project 3 Task 3 — PayPal Return Sync UI, Self-Serve Upgrade Drawer & Mobile Alignment', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.doUnmock('next/navigation');
+    vi.doUnmock('next/link');
+    vi.restoreAllMocks();
+  });
+
+  describe('1. PaypalReturnSync helper & component', () => {
+    it('resolves capture, subscription, cancelled, and none actions accurately', async () => {
+      const { resolvePayPalReturnAction } = await import(
+        '../../apps/web/src/components/financial-center/paypal-return-sync'
+      );
+
+      expect(
+        resolvePayPalReturnAction({
+          mode: 'capture',
+          intentId: 'intent_123',
+          token: 'ORDER_ABC',
+        })
+      ).toEqual({
+        type: 'capture',
+        endpoint: '/api/payments/paypal/capture',
+        payload: { token: 'ORDER_ABC', intentId: 'intent_123' },
+      });
+
+      expect(
+        resolvePayPalReturnAction({
+          mode: 'subscription',
+          subscriptionId: 'I-SUB-XYZ',
+          returnStatus: 'active',
+        })
+      ).toEqual({
+        type: 'subscription',
+        endpoint: '/api/payments/subscriptions/confirm',
+        payload: { subscriptionId: 'I-SUB-XYZ' },
+      });
+
+      expect(
+        resolvePayPalReturnAction({
+          mode: 'capture',
+          intentId: 'intent_123',
+          token: 'ORDER_ABC',
+          returnStatus: 'cancelled',
+        })
+      ).toEqual({
+        type: 'cancelled',
+        message: 'PayPal checkout was canceled. No charges were applied.',
+      });
+
+      expect(
+        resolvePayPalReturnAction({
+          mode: 'subscription',
+          returnStatus: 'cancel',
+        })
+      ).toEqual({
+        type: 'cancelled',
+        message: 'PayPal checkout was canceled. No charges were applied.',
+      });
+
+      expect(resolvePayPalReturnAction({ mode: 'capture', intentId: 'intent_123' })).toEqual({
+        type: 'none',
+      });
+      expect(resolvePayPalReturnAction({ mode: 'subscription' })).toEqual({ type: 'none' });
+    });
+
+    it('executes PayPal capture and subscription confirmation requests once with clear success/error feedback', async () => {
+      const { resolvePayPalReturnAction, executePayPalReturnSync } = await import(
+        '../../apps/web/src/components/financial-center/paypal-return-sync'
+      );
+
+      const captureFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, captureId: 'CAP_1', status: 'succeeded' }),
+      } as Response);
+
+      const captureAction = resolvePayPalReturnAction({
+        mode: 'capture',
+        intentId: 'intent_1',
+        token: 'ORD_1',
+      });
+      const captureRes = await executePayPalReturnSync(captureAction, captureFetch);
+      expect(captureRes.status).toBe('success');
+      expect(captureFetch).toHaveBeenCalledTimes(1);
+      expect(captureFetch).toHaveBeenCalledWith(
+        '/api/payments/paypal/capture',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ token: 'ORD_1', intentId: 'intent_1' }),
+        })
+      );
+
+      const subFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, status: 'active', tierId: 'creator_plus' }),
+      } as Response);
+
+      const subAction = resolvePayPalReturnAction({
+        mode: 'subscription',
+        subscriptionId: 'I-SUB-1',
+      });
+      const subRes = await executePayPalReturnSync(subAction, subFetch);
+      expect(subRes.status).toBe('success');
+      expect(subFetch).toHaveBeenCalledTimes(1);
+      expect(subFetch).toHaveBeenCalledWith(
+        '/api/payments/subscriptions/confirm',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ subscriptionId: 'I-SUB-1' }),
+        })
+      );
+
+      const failFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'PayPal order capture was not completed' }),
+      } as Response);
+      const errRes = await executePayPalReturnSync(captureAction, failFetch);
+      expect(errRes.status).toBe('error');
+      expect(errRes.message).toContain('PayPal order capture was not completed');
+    });
+
+    it('renders accessible cancelled state and uses single-fire useRef guard with router.refresh()', async () => {
+      const React = await import('../../apps/web/node_modules/react');
+      const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+      const { AppRouterContext } = await import(
+        '../../apps/web/node_modules/next/dist/shared/lib/app-router-context.shared-runtime.js'
+      );
+      const { default: PaypalReturnSync } = await import(
+        '../../apps/web/src/components/financial-center/paypal-return-sync'
+      );
+
+      const routerMock = {
+        back: vi.fn(),
+        forward: vi.fn(),
+        refresh: vi.fn(),
+        push: vi.fn(),
+        replace: vi.fn(),
+        prefetch: vi.fn(),
+      };
+
+      const html = renderToStaticMarkup(
+        React.createElement(
+          AppRouterContext.Provider,
+          { value: routerMock },
+          React.createElement(PaypalReturnSync, {
+            mode: 'capture',
+            returnStatus: 'cancelled',
+          })
+        )
+      );
+      expect(html).toContain('role="status"');
+      expect(html).toContain('PayPal checkout was canceled. No charges were applied.');
+      expect(html).toContain('min-h-[44px]');
+
+      const source = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/financial-center/paypal-return-sync.tsx'),
+        'utf8'
+      );
+      expect(source).toContain('useRef(false)');
+      expect(source).toContain('router.refresh()');
+      expect(source).toContain('role="alert"');
+    });
+  });
+
+  describe('2. SSR Return Pages Mounting <PaypalReturnSync />', () => {
+    it('mounts PaypalReturnSync in transactions, ads, and subscriptions pages with Promise searchParams', () => {
+      const txPage = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/app/financial-center/transactions/page.tsx'),
+        'utf8'
+      );
+      expect(txPage).toContain('PaypalReturnSync');
+      expect(txPage).toContain('mode="capture"');
+      expect(txPage).toContain('await searchParams');
+      expect(txPage).toContain('params.intentId');
+      expect(txPage).toContain('params.token');
+      expect(txPage).toContain('params.status');
+
+      const adsPage = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/app/ads/page.tsx'),
+        'utf8'
+      );
+      expect(adsPage).toContain('PaypalReturnSync');
+      expect(adsPage).toContain('mode="capture"');
+      expect(adsPage).toContain('await searchParams');
+      expect(adsPage).toContain('params.checkout');
+
+      const subsPage = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/app/financial-center/subscriptions/page.tsx'),
+        'utf8'
+      );
+      expect(subsPage).toContain('PaypalReturnSync');
+      expect(subsPage).toContain('mode="subscription"');
+      expect(subsPage).toContain('await searchParams');
+      expect(subsPage).toContain('params.subscription_id');
+      expect(subsPage).toContain('monetization_tier_configs');
+      expect(subsPage).toContain(
+        ".select('id, account_category, name, description, price_minor_monthly, price_minor_annual, currency, is_active')"
+      );
+      expect(subsPage).toContain('availableTiers');
+      expect(subsPage).toContain('defaultBusinessSlug');
+    });
+  });
+
+  describe('3. Self-Serve Upgrade UI (BusinessTierModal & SubscriptionsManager)', () => {
+    it('initiates PayPal subscription checkout cleanly and surfaces server errors', async () => {
+      const { startPayPalSubscriptionCheckout } = await import(
+        '../../apps/web/src/lib/payments/client-subscription-checkout'
+      );
+
+      const okFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          approvalUrl: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-123',
+        }),
+      } as Response);
+
+      const okResult = await startPayPalSubscriptionCheckout(
+        {
+          tierId: 'seller_pro',
+          businessSlug: 'island-spice',
+          origin: 'https://tukubi.app',
+        },
+        okFetch
+      );
+      expect(okResult).toEqual({
+        ok: true,
+        approvalUrl: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-123',
+      });
+      expect(okFetch).toHaveBeenCalledWith(
+        '/api/payments/subscriptions',
+        expect.objectContaining({
+          method: 'POST',
+        })
+      );
+      expect(JSON.parse((okFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({
+        tierId: 'seller_pro',
+        businessSlug: 'island-spice',
+        returnUrl: 'https://tukubi.app/financial-center/subscriptions?status=active',
+        cancelUrl: 'https://tukubi.app/financial-center/subscriptions?status=cancelled',
+      });
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        json: async () => ({ error: 'Tier configuration not found' }),
+      } as Response);
+      const errResult = await startPayPalSubscriptionCheckout(
+        { tierId: 'creator_plus', origin: 'https://tukubi.app' },
+        errFetch
+      );
+      expect(errResult).toEqual({
+        ok: false,
+        error: 'Tier configuration not found',
+      });
+    });
+
+    it('wires BusinessTierModal paid plans to PayPal checkout while keeping business_free on upgradeSellerPlanAction', () => {
+      const modalSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/business-tier-modal.tsx'),
+        'utf8'
+      );
+      expect(modalSrc).toContain("planId === 'business_free'");
+      expect(modalSrc).toContain("upgradeSellerPlanAction(businessSlug, 'business_free')");
+      expect(modalSrc).toContain('setSelectedPlan(planId)');
+      expect(modalSrc).toContain('startPayPalSubscriptionCheckout');
+      expect(modalSrc).toContain('Billed securely via PayPal');
+      expect(modalSrc).toContain('min-h-[44px]');
+    });
+
+    it('renders all 5 canonical paid plans in SubscriptionsManager with backward-compatible 2-prop API', async () => {
+      vi.doMock('next/link', () => ({
+        default: ({ children, href, ...props }: any) => {
+          const React = require('../../apps/web/node_modules/react');
+          return React.createElement('a', { href, ...props }, children);
+        },
+      }));
+
+      const React = await import('../../apps/web/node_modules/react');
+      const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+      const { default: SubscriptionsManager, CANONICAL_PAID_PLATFORM_TIERS } = await import(
+        '../../apps/web/src/components/financial-center/subscriptions-manager'
+      );
+
+      expect(CANONICAL_PAID_PLATFORM_TIERS.map((t) => t.id)).toEqual([
+        'user_premium',
+        'creator_plus',
+        'creator_pro',
+        'seller_pro',
+        'business_plus',
+      ]);
+      expect(CANONICAL_PAID_PLATFORM_TIERS.map((t) => t.priceMinorMonthly)).toEqual([
+        499, 999, 2499, 1499, 3999,
+      ]);
+
+      const html = renderToStaticMarkup(
+        React.createElement(SubscriptionsManager, {
+          platformSubscriptions: [],
+          creatorSubscriptions: [],
+        })
+      );
+
+      expect(html).toContain('Explore &amp; Upgrade TUKUBI Memberships');
+      expect(html).toContain('TUKUBI Patron');
+      expect(html).toContain('Creator Plus');
+      expect(html).toContain('Creator Pro');
+      expect(html).toContain('Seller Pro');
+      expect(html).toContain('Business+');
+      expect(html).toContain('Upgrade via PayPal');
+      expect(html).toContain('min-h-[44px]');
+    });
+  });
+
+  describe('4. Payment Methods Copy & Mobile Financial Center Alignment', () => {
+    it('lists PayPal first in payment-methods-list.tsx', () => {
+      const methodsSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/financial-center/payment-methods-list.tsx'),
+        'utf8'
+      );
+      expect(methodsSrc).toContain('(PayPal, CX Pay, WiPay, and authorized card processors)');
+    });
+
+    it('defaults mobile FinancialCenterScreen selectedProvider to paypal while preserving store compliance', () => {
+      const mobileSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/mobile/src/screens/FinancialCenterScreen.tsx'),
+        'utf8'
+      );
+      expect(mobileSrc).toContain(
+        "useState<'paypal' | 'wipay' | 'cxpay' | 'stripe'>('paypal')"
+      );
+      expect(mobileSrc).toContain("(['paypal', 'wipay', 'cxpay', 'stripe'] as const)");
+      expect(mobileSrc).toContain('PayPal, verified Caribbean processors (WiPay, CX Pay)');
+      expect(mobileSrc).toContain('Apple In-App Purchase / Google Play Billing');
+    });
+  });
+});
+

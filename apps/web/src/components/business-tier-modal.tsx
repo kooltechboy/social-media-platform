@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Building2, Sparkles, X, Check, ShieldCheck, Zap, Bot, Star, CreditCard, Loader2 } from 'lucide-react';
 import { SELLER_PLANS, type SellerPlan } from '@caribbean/payments';
 import { upgradeSellerPlanAction } from '../lib/business/actions';
+import { startPayPalSubscriptionCheckout } from '../lib/payments/client-subscription-checkout';
 
 interface BusinessTierModalProps {
   isOpen: boolean;
@@ -73,6 +74,7 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
   if (!isOpen) return null;
 
   async function handleUpgrade(planId: 'business_free' | 'seller_pro' | 'business_plus') {
+    setSelectedPlan(planId);
     if (!businessSlug) {
       onClose();
       return;
@@ -82,19 +84,35 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
     setErrorMessage(null);
 
     try {
-      const res = await upgradeSellerPlanAction(businessSlug, planId);
-      if (res.error) {
-        setErrorMessage(res.error);
+      if (planId === 'business_free') {
+        const res = await upgradeSellerPlanAction(businessSlug, 'business_free');
+        if (res.error) {
+          setErrorMessage(res.error);
+          setIsUpgrading(false);
+          return;
+        }
+
+        setSuccessPlan(planId);
+        setIsUpgrading(false);
+        setTimeout(() => {
+          setSuccessPlan(null);
+          onClose();
+        }, 2000);
+        return;
+      }
+
+      const checkout = await startPayPalSubscriptionCheckout({
+        tierId: planId,
+        businessSlug,
+      });
+
+      if (!checkout.ok) {
+        setErrorMessage(checkout.error);
         setIsUpgrading(false);
         return;
       }
 
-      setSuccessPlan(planId);
-      setIsUpgrading(false);
-      setTimeout(() => {
-        setSuccessPlan(null);
-        onClose();
-      }, 2000);
+      window.location.assign(checkout.approvalUrl);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to update seller subscription.');
       setIsUpgrading(false);
@@ -102,12 +120,18 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-twilight/80 backdrop-blur-md animate-fadeIn">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="business-tier-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-twilight/80 backdrop-blur-md animate-fadeIn"
+    >
       <div className="bg-brand-dusk border border-slate-800 rounded-3xl p-6 max-w-4xl w-full shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto">
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+          aria-label="Close seller upgrade modal"
+          className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -116,14 +140,14 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-sunriseCoral/20 border border-brand-sunriseCoral/30 text-brand-sunriseCoral text-xs font-bold uppercase tracking-wider">
             <Sparkles className="w-3.5 h-3.5" /> Tukubi Seller Subscription Engine
           </div>
-          <h3 className="text-2xl font-black text-white">Monetize &amp; Scale {businessName}</h3>
+          <h3 id="business-tier-modal-title" className="text-2xl font-black text-white">Monetize &amp; Scale {businessName}</h3>
           <p className="text-xs text-slate-300 max-w-lg mx-auto leading-relaxed">
             <strong className="text-brand-sunriseCoral">&quot;TUKUBI doesn&apos;t take a percentage of your sales on eligible Seller plans.&quot;</strong> Keep your revenue subject only to transparent payment processing.
           </p>
         </div>
 
         {errorMessage && (
-          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-bold text-center">
+          <div role="alert" className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-bold text-center">
             {errorMessage}
           </div>
         )}
@@ -180,7 +204,7 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
                   type="button"
                   disabled={isUpgrading}
                   onClick={() => handleUpgrade(tier.planKey)}
-                  className={`mt-6 w-full py-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`mt-6 w-full min-h-[44px] py-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
                     tier.highlight
                       ? 'bg-gradient-to-r from-brand-sunriseCoral to-brand-goldenHour text-slate-950 shadow-lg shadow-brand-sunriseCoral/20 hover:opacity-90 font-black'
                       : 'bg-slate-800 hover:bg-slate-700 text-white'
@@ -200,7 +224,7 @@ export default function BusinessTierModal({ isOpen, onClose, businessName, busin
         <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-center gap-4 text-xs text-slate-400">
           <span className="flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Cancel anytime</span>
           <span>&bull;</span>
-          <span className="flex items-center gap-1.5"><CreditCard className="w-4 h-4 text-brand-goldenHour" /> Billed securely via Card or PayPal</span>
+          <span className="flex items-center gap-1.5"><CreditCard className="w-4 h-4 text-brand-goldenHour" /> Billed securely via PayPal</span>
         </div>
       </div>
     </div>

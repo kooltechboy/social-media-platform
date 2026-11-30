@@ -44,7 +44,7 @@ export default function PaymentMethodsList({ initialMethods }: PaymentMethodsLis
         <button
           type="button"
           onClick={() => setIsAdding(!isAdding)}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand-sunriseCoral to-brand-goldenHour text-slate-950 font-black text-xs flex items-center gap-2 shadow-md shadow-brand-sunriseCoral/20 hover:opacity-95 transition-all self-start sm:self-auto cursor-pointer"
+          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand-sunriseCoral to-brand-goldenHour text-slate-950 font-black text-xs flex items-center gap-2 shadow-md shadow-brand-sunriseCoral/20 hover:opacity-95 transition-all self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add Payment Method</span>
@@ -60,14 +60,14 @@ export default function PaymentMethodsList({ initialMethods }: PaymentMethodsLis
             <span className="text-[10px] text-slate-400">PCI-DSS Tokenization Rail</span>
           </div>
           <p className="text-xs text-slate-300">
-            Payment instruments are securely attached during checkout via our authorized Caribbean and international payment processors (Stripe, CX Pay, WiPay, PayPal).
+            Payment instruments are securely attached during checkout via our authorized Caribbean and international payment processors (PayPal, CX Pay, WiPay, and authorized card processors).
           </p>
-          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between gap-3">
             <span>To add a new card or method, complete any purchase or transaction on TUKUBI.</span>
             <button
               type="button"
               onClick={() => setIsAdding(false)}
-              className="text-brand-goldenHour hover:underline font-bold"
+              className="min-h-[44px] px-3 text-brand-goldenHour hover:underline font-bold cursor-pointer"
             >
               Dismiss
             </button>
