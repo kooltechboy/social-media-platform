@@ -12,6 +12,7 @@ import {
   Play,
 } from 'lucide-react';
 import BlueStarBadge from '../blue-star-badge';
+import OfficialBadge from '../official/official-badge';
 import TukubiVideoPlayer from './tukubi-video-player';
 
 export interface ViewerMediaItem {
@@ -34,6 +35,7 @@ export interface TukubiMediaViewerProps {
   authorName?: string;
   authorHandle?: string;
   isVerified?: boolean;
+  isOfficial?: boolean;
 }
 
 export interface SwipeDismissResult {
@@ -161,6 +163,7 @@ export default function TukubiMediaViewer({
   authorName,
   authorHandle,
   isVerified = false,
+  isOfficial = false,
 }: TukubiMediaViewerProps) {
   const normalizedItems = normalizeViewerMedia(media);
 
@@ -594,9 +597,11 @@ export default function TukubiMediaViewer({
                   {authorName}
                 </span>
               )}
-              {isVerified && (
+              {isOfficial ? (
+                <OfficialBadge size="xs" showLabel={false} />
+              ) : isVerified ? (
                 <BlueStarBadge size="xs" />
-              )}
+              ) : null}
               {authorHandle && (
                 <span className="text-xs font-medium text-brand-sandstone/80">
                   @{authorHandle.replace(/^@/, '')}

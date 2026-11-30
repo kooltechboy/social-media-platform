@@ -122,32 +122,67 @@ async function safeUpdateEq(
   }
 }
 
+const REREVIEW_TRIGGER_REASONS = new Set<string>([
+  'handle_change_rereview',
+  'display_name_rereview',
+]);
+
+async function hasPendingIdentityRereview(
+  supabase: any,
+  targetId: string
+): Promise<{ blocked: boolean; error?: string }> {
+  if (!hasFrom(supabase) || !targetId) return { blocked: false };
+  try {
+    const ref = supabase.from('verification_requests');
+    if (!ref || typeof ref.select !== 'function') return { blocked: false };
+    const sel = ref.select('id, status, trigger_reason');
+    if (!sel || typeof sel.eq !== 'function') return { blocked: false };
+    const eq1 = sel.eq('target_type', 'profile');
+    if (!eq1 || typeof eq1.eq !== 'function') return { blocked: false };
+    const eq2 = eq1.eq('target_id', targetId);
+    const res = typeof eq2?.eq === 'function' ? await eq2.eq('status', 'pending') : await eq2;
+    if (res?.error) {
+      return { blocked: true, error: res.error.message || 'Unable to verify pending re-review status' };
+    }
+    const rows = Array.isArray(res?.data) ? res.data : res?.data ? [res.data] : [];
+    const blocked = rows.some(
+      (row: any) =>
+        row?.status === 'pending' &&
+        REREVIEW_TRIGGER_REASONS.has(String(row?.trigger_reason || ''))
+    );
+    return { blocked };
+  } catch (err: any) {
+    return { blocked: true, error: err?.message || 'Unable to verify pending re-review status' };
+  }
+}
+
 export async function isAccountStandingGood(supabase: any, userId: string): Promise<boolean> {
-  if (!hasFrom(supabase) || !userId) return true;
+  if (!hasFrom(supabase) || !userId) return false;
   try {
     const ref = supabase.from('accounts');
-    if (!ref || typeof ref.select !== 'function') return true;
+    if (!ref || typeof ref.select !== 'function') return false;
     const sel = ref.select('status');
-    if (!sel) return true;
+    if (!sel) return false;
 
     let res: any = null;
     if (typeof sel.or === 'function') {
       const orChain = sel.or(`profile_id.eq.${userId},id.eq.${userId}`);
-      if (orChain && typeof orChain.maybeSingle === 'function') {
-        res = await orChain.maybeSingle();
-      }
+      if (!orChain || typeof orChain.maybeSingle !== 'function') return false;
+      res = await orChain.maybeSingle();
     } else if (typeof sel.eq === 'function') {
       const eqChain = sel.eq('profile_id', userId);
-      if (eqChain && typeof eqChain.maybeSingle === 'function') {
-        res = await eqChain.maybeSingle();
-      }
+      if (!eqChain || typeof eqChain.maybeSingle !== 'function') return false;
+      res = await eqChain.maybeSingle();
+    } else {
+      return false;
     }
 
-    if (res?.error || !res?.data) return true;
+    if (!res || res.error) return false;
+    if (!res.data) return true;
     const accountStatus = String(res.data.status || 'active').toLowerCase();
     return !INELIGIBLE_ACCOUNT_STATUSES.has(accountStatus);
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -177,6 +212,7 @@ export interface GrantVerificationParams {
 export interface GrantVerificationResult {
   granted: boolean;
   preservedExisting?: boolean;
+  rereviewBlocked?: boolean;
   reason?: string;
 }
 
@@ -225,6 +261,19 @@ export async function grantVerification(
         preservedExisting: true,
         reason: 'Existing merit or official verification preserved',
       };
+    }
+
+    if (params.source === 'subscription') {
+      const rereview = await hasPendingIdentityRereview(supabase, params.targetId);
+      if (rereview.blocked) {
+        return {
+          granted: false,
+          rereviewBlocked: true,
+          reason:
+            rereview.error ||
+            'Pending identity change re-review must be resolved by an administrator',
+        };
+      }
     }
 
     const updatePayload: Record<string, unknown> = {
@@ -546,14 +595,18 @@ export async function syncSubscriberBlueStar(
         ? 'business'
         : 'member';
 
-    await grantVerification(supabase, {
+    const profileGrant = await grantVerification(supabase, {
       targetType: 'profile',
       targetId: params.userId,
       source: 'subscription',
       category,
     });
 
-    if (params.businessId && BUSINESS_BLUE_STAR_TIERS.has(params.tierId!)) {
+    if (
+      params.businessId &&
+      BUSINESS_BLUE_STAR_TIERS.has(params.tierId!) &&
+      !profileGrant.rereviewBlocked
+    ) {
       await grantVerification(supabase, {
         targetType: 'business',
         targetId: params.businessId,
@@ -577,18 +630,95 @@ export async function syncSubscriberBlueStar(
   }
 }
 
+function normalizeIdentityName(val?: string | null): string {
+  return String(val ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export interface IdentityChangePrecheckResult {
+  allowed: boolean;
+  error?: string;
+  previousUsername: string;
+  previousDisplayName: string;
+  wasVerifiedNonOfficial: boolean;
+}
+
+/**
+ * Shared pre-update check for profile identity mutations.
+ * Fails closed when a verified non-official account attempts to change its
+ * username or display name while the service-role client is unavailable.
+ */
+export async function prepareIdentityChangePrecheck(params: {
+  supabase: any;
+  serviceSupabase: any;
+  userId: string;
+  fallbackUsername?: string | null;
+  fallbackDisplayName?: string | null;
+  nextUsername?: string | null;
+  nextDisplayName?: string | null;
+}): Promise<IdentityChangePrecheckResult> {
+  let previousUsername = String(params.fallbackUsername ?? '');
+  let previousDisplayName = String(params.fallbackDisplayName ?? '');
+  let wasVerifiedNonOfficial = false;
+
+  const reader = params.serviceSupabase ?? params.supabase;
+  if (hasFrom(reader)) {
+    const { data: prevProfile } = await safeSelectMaybeSingle(
+      reader,
+      'profiles',
+      'username, display_name, is_verified, is_official',
+      'id',
+      params.userId
+    );
+    if (prevProfile?.username) previousUsername = prevProfile.username;
+    if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
+    if (prevProfile?.is_verified === true && prevProfile?.is_official !== true) {
+      wasVerifiedNonOfficial = true;
+    }
+  }
+
+  const prevUser = previousUsername.trim().toLowerCase();
+  const nextUser = String(params.nextUsername ?? '').trim().toLowerCase();
+  const usernameChanged = Boolean(prevUser && nextUser && prevUser !== nextUser);
+
+  const prevName = normalizeIdentityName(previousDisplayName);
+  const nextName = normalizeIdentityName(params.nextDisplayName);
+  const displayNameChanged = Boolean(prevName && nextName && prevName !== nextName);
+
+  if (wasVerifiedNonOfficial && (usernameChanged || displayNameChanged) && !params.serviceSupabase) {
+    return {
+      allowed: false,
+      error:
+        'Verification service temporarily unavailable; verified identity changes cannot be processed right now.',
+      previousUsername,
+      previousDisplayName,
+      wasVerifiedNonOfficial,
+    };
+  }
+
+  return {
+    allowed: true,
+    previousUsername,
+    previousDisplayName,
+    wasVerifiedNonOfficial,
+  };
+}
+
 export interface IdentityChangeVerificationParams {
   userId: string;
   previousUsername?: string | null;
   nextUsername?: string | null;
   previousDisplayName?: string | null;
   nextDisplayName?: string | null;
+  wasVerifiedNonOfficial?: boolean;
 }
 
 export async function handleIdentityChangeVerificationCheck(
   supabase: any,
   params: IdentityChangeVerificationParams
-): Promise<{ rereviewTriggered: boolean; triggerReason?: VerificationTriggerReason }> {
+): Promise<{ rereviewTriggered: boolean; triggerReason?: VerificationTriggerReason; queueError?: string }> {
   if (!hasFrom(supabase) || !params.userId) {
     return { rereviewTriggered: false };
   }
@@ -597,13 +727,8 @@ export async function handleIdentityChangeVerificationCheck(
   const nextUsername = String(params.nextUsername ?? '').trim().toLowerCase();
   const usernameChanged = Boolean(prevUsername && nextUsername && prevUsername !== nextUsername);
 
-  const normalizeName = (val?: string | null) =>
-    String(val ?? '')
-      .trim()
-      .replace(/\s+/g, ' ')
-      .toLowerCase();
-  const prevName = normalizeName(params.previousDisplayName);
-  const nextName = normalizeName(params.nextDisplayName);
+  const prevName = normalizeIdentityName(params.previousDisplayName);
+  const nextName = normalizeIdentityName(params.nextDisplayName);
   const displayNameChanged = Boolean(prevName && nextName && prevName !== nextName);
 
   if (!usernameChanged && !displayNameChanged) {
@@ -618,13 +743,23 @@ export async function handleIdentityChangeVerificationCheck(
     params.userId
   );
 
-  if (!supported || !profile || profile.is_verified !== true || profile.is_official === true) {
+  if (!supported || !profile || profile.is_official === true) {
     return { rereviewTriggered: false };
   }
 
   const triggerReason: VerificationTriggerReason = usernameChanged
     ? 'handle_change_rereview'
     : 'display_name_rereview';
+
+  if (profile.is_verified !== true) {
+    if (params.wasVerifiedNonOfficial) {
+      const rereviewCheck = await hasPendingIdentityRereview(supabase, params.userId);
+      if (rereviewCheck.blocked) {
+        return { rereviewTriggered: true, triggerReason };
+      }
+    }
+    return { rereviewTriggered: false };
+  }
 
   const revokeRes = await revokeVerification(supabase, {
     targetType: 'profile',
@@ -649,6 +784,7 @@ export async function handleIdentityChangeVerificationCheck(
   const nowIso = new Date().toISOString();
   const statement = `Automatic anti-impersonation re-review triggered: ${statementParts.join(' and ')}.`;
 
+  let queueError: string | undefined;
   try {
     const reqRef = supabase.from('verification_requests');
     if (reqRef && typeof reqRef.insert === 'function') {
@@ -679,11 +815,15 @@ export async function handleIdentityChangeVerificationCheck(
             await e2.eq('status', 'pending');
           }
         }
+      } else if (error) {
+        console.error('[BlueStar] Failed to insert identity re-review request:', error);
+        queueError = error.message || 'Failed to record identity re-review request';
       }
     }
-  } catch {
-    // Non-blocking audit queue insert when pending row already exists
+  } catch (err: any) {
+    console.error('[BlueStar] Unexpected error queueing identity re-review request:', err);
+    queueError = err?.message || 'Unexpected error queueing identity re-review request';
   }
 
-  return { rereviewTriggered: true, triggerReason };
+  return { rereviewTriggered: true, triggerReason, ...(queueError ? { queueError } : {}) };
 }

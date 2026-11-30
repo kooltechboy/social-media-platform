@@ -228,7 +228,7 @@ export default async function ProfilePage({
       .maybeSingle(),
     supabase
       .from('posts')
-      .select('id, author_id, page_id, publisher_type, content, created_at, media_urls, cultural_tags, likes_count, comments_count, shares_count, is_pinned, is_official, official_content_type, post_status, profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified)')
+      .select('id, author_id, page_id, publisher_type, content, created_at, media_urls, cultural_tags, likes_count, comments_count, shares_count, is_pinned, is_official, official_content_type, post_status, profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified, is_official)')
       .eq('author_id', profileData.id)
       .is('page_id', null)
       .or('post_status.is.null,post_status.eq.published')
@@ -553,8 +553,6 @@ export default async function ProfilePage({
                 accountType={profileData.account_type || 'personal'}
                 identity={sanitizedIdentity}
                 isOwnProfile={isOwnProfile}
-                isVerified={profileData.is_verified}
-                isOfficial={profileData.is_official}
               />
             </div>
           </div>

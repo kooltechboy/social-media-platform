@@ -7,7 +7,10 @@ import {
   getCurrentUser,
 } from '../supabase/server';
 import { scanAndPromoteQuarantinedMedia } from '../media/quarantine-scan-service';
-import { handleIdentityChangeVerificationCheck } from '../verification/blue-star-service';
+import {
+  handleIdentityChangeVerificationCheck,
+  prepareIdentityChangePrecheck,
+} from '../verification/blue-star-service';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -177,20 +180,18 @@ export async function updateProfileBasicAction(
   }
 
   const serviceSupabase = await createServiceSupabaseClient();
-  let previousUsername = user.username;
-  let previousDisplayName = user.displayName;
-  if (serviceSupabase) {
-    try {
-      const { data: prevProfile } = await serviceSupabase
-        .from('profiles')
-        .select('username, display_name')
-        .eq('id', user.id)
-        .maybeSingle();
-      if (prevProfile?.username) previousUsername = prevProfile.username;
-      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
-    } catch {
-      // Fallback to session values
-    }
+  const identityPrecheck = await prepareIdentityChangePrecheck({
+    supabase,
+    serviceSupabase,
+    userId: user.id,
+    fallbackUsername: user.username,
+    fallbackDisplayName: user.displayName,
+    nextUsername: username,
+    nextDisplayName: displayName,
+  });
+
+  if (!identityPrecheck.allowed) {
+    return { success: false, error: identityPrecheck.error };
   }
 
   const { error } = await supabase
@@ -212,10 +213,11 @@ export async function updateProfileBasicAction(
   const verificationCheck = serviceSupabase
     ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
         userId: user.id,
-        previousUsername,
+        previousUsername: identityPrecheck.previousUsername,
         nextUsername: username,
-        previousDisplayName,
+        previousDisplayName: identityPrecheck.previousDisplayName,
         nextDisplayName: displayName,
+        wasVerifiedNonOfficial: identityPrecheck.wasVerifiedNonOfficial,
       })
     : { rereviewTriggered: false };
 
@@ -813,20 +815,18 @@ export async function updateFullProfileAction(
   }
 
   const serviceSupabase = await createServiceSupabaseClient();
-  let previousUsername = user.username;
-  let previousDisplayName = user.displayName;
-  if (serviceSupabase) {
-    try {
-      const { data: prevProfile } = await serviceSupabase
-        .from('profiles')
-        .select('username, display_name')
-        .eq('id', user.id)
-        .maybeSingle();
-      if (prevProfile?.username) previousUsername = prevProfile.username;
-      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
-    } catch {
-      // Fallback to session values
-    }
+  const identityPrecheck = await prepareIdentityChangePrecheck({
+    supabase,
+    serviceSupabase,
+    userId: user.id,
+    fallbackUsername: user.username,
+    fallbackDisplayName: user.displayName,
+    nextUsername: username,
+    nextDisplayName: displayName,
+  });
+
+  if (!identityPrecheck.allowed) {
+    return { success: false, error: identityPrecheck.error };
   }
 
   const { error } = await supabase
@@ -841,10 +841,11 @@ export async function updateFullProfileAction(
   const verificationCheck = serviceSupabase
     ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
         userId: user.id,
-        previousUsername,
+        previousUsername: identityPrecheck.previousUsername,
         nextUsername: username,
-        previousDisplayName,
+        previousDisplayName: identityPrecheck.previousDisplayName,
         nextDisplayName: displayName,
+        wasVerifiedNonOfficial: identityPrecheck.wasVerifiedNonOfficial,
       })
     : { rereviewTriggered: false };
 

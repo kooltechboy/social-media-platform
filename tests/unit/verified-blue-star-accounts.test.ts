@@ -262,8 +262,12 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           }
           return {
             select: () => ({
+              or: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
               eq: () => ({
                 eq: async () => ({ data: [], error: null }),
+                maybeSingle: async () => ({ data: null, error: null }),
               }),
             }),
           };
@@ -706,6 +710,14 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           }
           return {
             insert: async () => ({ error: null }),
+            select: () => ({
+              or: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
           };
         },
       };
@@ -1168,7 +1180,17 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
             if (table === 'creator_accounts') {
               return { update: () => ({ eq: async () => ({ error: null }) }) };
             }
-            return { insert: async () => ({ error: null }) };
+            return {
+              insert: async () => ({ error: null }),
+              select: () => ({
+                or: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+                eq: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            };
           },
         };
 
@@ -2500,5 +2522,227 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
       expect(screenSrc, `Expected is_official query select in ${file}`).toContain('is_official');
       expect(screenSrc, `Expected isOfficial prop wiring in ${file}`).toContain('isOfficial={');
     }
+  });
+});
+
+describe('Sub-Project 4 Final Review Remediation (Important #1–#4 & Minor Cleanups)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+  });
+
+  it('Important #1: enforces atomic DB-level anti-impersonation revocation & queueing, fails closed without service client, and syncs mobile ProfileScreen re-review state', async () => {
+    const sql = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/migrations/00126_verified_blue_star_accounts.sql'),
+      'utf8'
+    );
+    expect(sql).toContain('NEW.is_verified := false;');
+    expect(sql).toContain("NEW.verification_source := 'none';");
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.queue_profile_identity_change_rereview()');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.queue_profile_identity_change_rereview() FROM PUBLIC');
+    expect(sql).toContain('trg_queue_profile_identity_change_rereview');
+
+    // Web server action fails closed when a verified non-official user edits identity without service client
+    vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+      getCurrentUser: async () => ({
+        id: 'u-verified-no-svc',
+        username: 'verifieduser',
+        displayName: 'Verified User',
+        email: 'v@t.com',
+      }),
+      createSupabaseServerClient: async () => ({
+        from: (table: string) => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () =>
+                table === 'profiles'
+                  ? {
+                      data: {
+                        username: 'verifieduser',
+                        display_name: 'Verified User',
+                        is_verified: true,
+                        is_official: false,
+                      },
+                      error: null,
+                    }
+                  : { data: null, error: null },
+            }),
+          }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+        }),
+      }),
+      createServiceSupabaseClient: async () => null,
+    }));
+
+    const { updateAccountAction } = await import('../../apps/web/src/lib/settings/settings-actions');
+    const fd = new FormData();
+    fd.set('displayName', 'Impersonated Name');
+    fd.set('phone', '');
+    const res = await updateAccountAction({ success: false }, fd);
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/service temporarily unavailable/i);
+
+    const mobileProfileSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/mobile/src/screens/ProfileScreen.tsx'),
+      'utf8'
+    );
+    expect(mobileProfileSrc).toContain('Profile Updated — Re-Review Required');
+    expect(mobileProfileSrc).toContain(".select('is_verified, is_official')");
+  });
+
+  it('Important #2: fails closed in isAccountStandingGood on DB errors and thrown exceptions, while permitting null missing accounts rows', async () => {
+    const { isAccountStandingGood } = await import('../../apps/web/src/lib/verification/blue-star-service');
+
+    const errorClient = {
+      from: () => ({
+        select: () => ({
+          or: () => ({
+            maybeSingle: async () => ({ data: null, error: { message: 'connection timeout' } }),
+          }),
+        }),
+      }),
+    };
+    expect(await isAccountStandingGood(errorClient, 'u-err')).toBe(false);
+
+    const throwingClient = {
+      from: () => {
+        throw new Error('network failure');
+      },
+    };
+    expect(await isAccountStandingGood(throwingClient, 'u-throw')).toBe(false);
+
+    const missingRowClient = {
+      from: () => ({
+        select: () => ({
+          or: () => ({
+            maybeSingle: async () => ({ data: null, error: null }),
+          }),
+        }),
+      }),
+    };
+    expect(await isAccountStandingGood(missingRowClient, 'u-legacy')).toBe(true);
+  });
+
+  it('Important #3: blocks subscription Blue Star auto-grant while a pending handle/display_name re-review request exists', async () => {
+    const { syncSubscriberBlueStar, grantVerification } = await import(
+      '../../apps/web/src/lib/verification/blue-star-service'
+    );
+
+    let profileRow = {
+      id: 'u-rereview',
+      status: 'active',
+      is_verified: false,
+      is_official: false,
+      verification_source: 'none',
+      verification_category: null,
+    };
+    let bizRow = {
+      id: 'biz-rereview',
+      owner_id: 'u-rereview',
+      is_verified: false,
+      verification_source: 'none',
+      deleted_at: null,
+    };
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: profileRow, error: null }) }) }),
+            update: (payload: any) => ({
+              eq: async () => {
+                profileRow = { ...profileRow, ...payload };
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === 'businesses') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: bizRow, error: null }) }) }),
+            update: (payload: any) => ({
+              eq: async () => {
+                bizRow = { ...bizRow, ...payload };
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === 'verification_requests') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: async () => ({
+                    data: [{ id: 'vr-1', status: 'pending', trigger_reason: 'handle_change_rereview' }],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+        };
+      },
+    };
+
+    const directGrant = await grantVerification(mockSupabase, {
+      targetType: 'profile',
+      targetId: 'u-rereview',
+      source: 'subscription',
+      category: 'business',
+    });
+    expect(directGrant.granted).toBe(false);
+    expect(directGrant.rereviewBlocked).toBe(true);
+
+    await syncSubscriberBlueStar(mockSupabase, {
+      userId: 'u-rereview',
+      businessId: 'biz-rereview',
+      tierId: 'seller_pro',
+      status: 'active',
+    });
+    expect(profileRow.is_verified).toBe(false);
+    expect(bizRow.is_verified).toBe(false);
+  });
+
+  it('Important #4 & Minor Cleanups: verifies profile posts is_official join, dynamic Settings verification badge, MediaViewer OfficialBadge, QuotePostCard badges, and ProfileIdentityCard prop cleanup', () => {
+    const profilePageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/profile/[username]/page.tsx'),
+      'utf8'
+    );
+    expect(profilePageSrc).toContain(
+      'profiles:profiles!posts_author_id_fkey(display_name, username, avatar_url, is_verified, is_official)'
+    );
+    expect(profilePageSrc).not.toContain('isVerified={profileData.is_verified}');
+
+    const identityCardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/profile/profile-identity-card.tsx'),
+      'utf8'
+    );
+    expect(identityCardSrc).not.toContain('isVerified?: boolean');
+
+    const settingsViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/settings-view.tsx'),
+      'utf8'
+    );
+    expect(settingsViewSrc).toContain('<OfficialBadge');
+    expect(settingsViewSrc).toContain('<BlueStarBadge');
+    expect(settingsViewSrc).toContain('Unverified · Verify →');
+
+    const mediaViewerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/media/tukubi-media-viewer.tsx'),
+      'utf8'
+    );
+    expect(mediaViewerSrc).toContain('isOfficial?: boolean');
+    expect(mediaViewerSrc).toContain('<OfficialBadge');
+
+    const quoteCardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/feed/quote-post-card.tsx'),
+      'utf8'
+    );
+    expect(quoteCardSrc).toContain('<OfficialBadge');
+    expect(quoteCardSrc).toContain('<BlueStarBadge');
   });
 });

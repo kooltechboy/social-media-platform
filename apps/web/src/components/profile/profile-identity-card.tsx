@@ -24,8 +24,6 @@ interface ProfileIdentityCardProps {
   accountType?: string;
   identity: SanitizedProfileIdentity;
   isOwnProfile: boolean;
-  isVerified?: boolean;
-  isOfficial?: boolean;
 }
 
 export function ProfileIdentityCard({
@@ -36,8 +34,6 @@ export function ProfileIdentityCard({
   accountType = 'personal',
   identity,
   isOwnProfile,
-  isVerified,
-  isOfficial,
 }: ProfileIdentityCardProps) {
   const [showPassport, setShowPassport] = useState(false);
 

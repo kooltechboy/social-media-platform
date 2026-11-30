@@ -284,6 +284,18 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
 
     setUpdating(true);
     try {
+      const normalizeIdentity = (val?: string | null) =>
+        String(val ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const prevNorm = normalizeIdentity(profile.display_name);
+      const nextNorm = normalizeIdentity(cleanDisplayName);
+      const willTriggerRereview = Boolean(
+        profile.is_verified === true &&
+          profile.is_official !== true &&
+          prevNorm &&
+          nextNorm &&
+          prevNorm !== nextNorm
+      );
+
       const nextCountry = country.trim() || null;
       const nextCity = city.trim() || null;
       const nextBio = bio.trim() || null;
@@ -300,6 +312,14 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
 
       if (updateErr) throw updateErr;
 
+      // Sync authoritative verification status (DB trigger revokes Blue Star and queues
+      // automatic re-review when a verified non-official display name changes).
+      const { data: refreshed } = await supabase
+        .from('profiles')
+        .select('is_verified, is_official')
+        .eq('id', profile.id)
+        .maybeSingle();
+
       if (mountedRef.current) {
         setProfile({
           ...profile,
@@ -307,9 +327,17 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
           bio: nextBio,
           country: nextCountry,
           city: nextCity,
+          is_verified:
+            refreshed?.is_verified ?? (willTriggerRereview ? false : profile.is_verified),
+          is_official: refreshed?.is_official ?? profile.is_official,
         });
         setIsEditing(false);
-        Alert.alert('Profile Updated', 'Your TUKUBI profile changes have been saved.');
+        Alert.alert(
+          willTriggerRereview ? 'Profile Updated — Re-Review Required' : 'Profile Updated',
+          willTriggerRereview
+            ? 'Your display name changed, so your Blue Star verification has been paused for an automatic identity re-review.'
+            : 'Your TUKUBI profile changes have been saved.'
+        );
       }
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Unable to update profile.');

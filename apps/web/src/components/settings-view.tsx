@@ -30,6 +30,8 @@ import { useAuth } from './auth-provider';
 import { usePwa } from './pwa/pwa-provider';
 import { useDeviceCapabilities } from '../hooks/useDeviceCapabilities';
 import { AvatarUpload, CoverUpload } from './avatar-upload';
+import BlueStarBadge from './blue-star-badge';
+import OfficialBadge from './official/official-badge';
 import {
   updateProfileBasicAction,
   updateProfilePersonalInfoAction,
@@ -398,9 +400,18 @@ export default function SettingsView({
                       Current standing: <strong className="text-emerald-400 uppercase">{profile.status || 'Active'}</strong>
                     </span>
                   </div>
-                  <span className="text-[10px] md:text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-black">
-                    VERIFIED
-                  </span>
+                  {profile.is_official ? (
+                    <OfficialBadge size="xs" showLabel label="Official" />
+                  ) : profile.is_verified ? (
+                    <BlueStarBadge size="xs" showLabel label="Verified" />
+                  ) : (
+                    <Link
+                      href="/settings/verification"
+                      className="text-[10px] md:text-xs px-2.5 py-1 rounded-full bg-white/5 hover:bg-[#0EA5E9]/15 border border-white/15 hover:border-[#0EA5E9]/40 text-brand-sandstone/75 hover:text-[#38BDF8] font-bold transition-colors"
+                    >
+                      Unverified · Verify →
+                    </Link>
+                  )}
                 </div>
 
                 <div className="pt-2 flex justify-end">

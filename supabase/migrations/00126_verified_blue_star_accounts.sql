@@ -99,6 +99,24 @@ BEGIN
            OR OLD.verification_category IS DISTINCT FROM NEW.verification_category THEN
             RAISE EXCEPTION 'Privileged profile verification columns cannot be modified directly by client callers';
         END IF;
+
+        -- Anti-impersonation guard at the DB boundary: any handle or display_name change on a
+        -- verified non-official profile (including mobile direct updates and REST API writes)
+        -- atomically revokes verification before committing the new identity.
+        IF OLD.is_verified IS TRUE AND COALESCE(OLD.is_official, false) IS FALSE THEN
+            IF LOWER(TRIM(COALESCE(OLD.username, ''))) IS DISTINCT FROM LOWER(TRIM(COALESCE(NEW.username, '')))
+               OR (
+                   NULLIF(regexp_replace(LOWER(TRIM(COALESCE(OLD.display_name, ''))), '\s+', ' ', 'g'), '') IS NOT NULL
+                   AND NULLIF(regexp_replace(LOWER(TRIM(COALESCE(NEW.display_name, ''))), '\s+', ' ', 'g'), '') IS NOT NULL
+                   AND regexp_replace(LOWER(TRIM(COALESCE(OLD.display_name, ''))), '\s+', ' ', 'g')
+                       IS DISTINCT FROM regexp_replace(LOWER(TRIM(COALESCE(NEW.display_name, ''))), '\s+', ' ', 'g')
+               ) THEN
+                NEW.is_verified := false;
+                NEW.verification_source := 'none';
+                NEW.verified_at := NULL;
+                NEW.verified_by := NULL;
+            END IF;
+        END IF;
     END IF;
 
     RETURN NEW;
@@ -110,6 +128,88 @@ CREATE TRIGGER trg_protect_profile_verification_columns
     BEFORE INSERT OR UPDATE ON public.profiles
     FOR EACH ROW
     EXECUTE FUNCTION public.protect_profile_verification_columns();
+
+-- 4b. Queue identity-change re-review & sync creator_accounts atomically on verified non-official renames
+CREATE OR REPLACE FUNCTION public.queue_profile_identity_change_rereview()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_username_changed BOOLEAN;
+    v_display_name_changed BOOLEAN;
+    v_reason VARCHAR(40);
+    v_statement TEXT;
+BEGIN
+    IF OLD.is_verified IS TRUE AND COALESCE(OLD.is_official, false) IS FALSE AND NEW.is_verified IS FALSE THEN
+        v_username_changed := LOWER(TRIM(COALESCE(OLD.username, ''))) IS DISTINCT FROM LOWER(TRIM(COALESCE(NEW.username, '')));
+        v_display_name_changed :=
+            NULLIF(regexp_replace(LOWER(TRIM(COALESCE(OLD.display_name, ''))), '\s+', ' ', 'g'), '') IS NOT NULL
+            AND NULLIF(regexp_replace(LOWER(TRIM(COALESCE(NEW.display_name, ''))), '\s+', ' ', 'g'), '') IS NOT NULL
+            AND regexp_replace(LOWER(TRIM(COALESCE(OLD.display_name, ''))), '\s+', ' ', 'g')
+                IS DISTINCT FROM regexp_replace(LOWER(TRIM(COALESCE(NEW.display_name, ''))), '\s+', ' ', 'g');
+
+        IF v_username_changed OR v_display_name_changed THEN
+            UPDATE public.creator_accounts
+            SET is_verified = false,
+                updated_at = NOW()
+            WHERE profile_id = NEW.id
+              AND is_verified IS TRUE;
+
+            v_reason := CASE WHEN v_username_changed THEN 'handle_change_rereview' ELSE 'display_name_rereview' END;
+            v_statement := 'Automatic anti-impersonation re-review triggered: ' ||
+                trim(both '; ' from concat_ws('; ',
+                    CASE WHEN v_username_changed THEN '@' || LOWER(TRIM(COALESCE(OLD.username, ''))) || ' -> @' || LOWER(TRIM(COALESCE(NEW.username, ''))) END,
+                    CASE WHEN v_display_name_changed THEN 'display_name changed' END
+                )) || '.';
+
+            INSERT INTO public.verification_requests (
+                requester_id,
+                target_type,
+                target_id,
+                category,
+                full_legal_name,
+                evidence_links,
+                statement,
+                status,
+                trigger_reason,
+                created_at,
+                updated_at
+            )
+            VALUES (
+                NEW.id,
+                'profile',
+                NEW.id,
+                COALESCE(NULLIF(TRIM(COALESCE(OLD.verification_category, '')), ''), 'identity_rereview'),
+                NULLIF(TRIM(COALESCE(NEW.display_name, '')), ''),
+                '{}'::TEXT[],
+                v_statement,
+                'pending',
+                v_reason,
+                NOW(),
+                NOW()
+            )
+            ON CONFLICT (target_type, target_id) WHERE status = 'pending'
+            DO UPDATE SET
+                trigger_reason = EXCLUDED.trigger_reason,
+                full_legal_name = EXCLUDED.full_legal_name,
+                statement = EXCLUDED.statement,
+                updated_at = NOW();
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.queue_profile_identity_change_rereview() FROM PUBLIC;
+
+DROP TRIGGER IF EXISTS trg_queue_profile_identity_change_rereview ON public.profiles;
+CREATE TRIGGER trg_queue_profile_identity_change_rereview
+    AFTER UPDATE ON public.profiles
+    FOR EACH ROW
+    EXECUTE FUNCTION public.queue_profile_identity_change_rereview();
 
 -- 5. Protect privileged verification columns on public.businesses from direct client mutation
 CREATE OR REPLACE FUNCTION public.protect_business_verification_columns()

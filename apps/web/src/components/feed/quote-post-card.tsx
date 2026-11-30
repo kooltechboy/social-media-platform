@@ -1,6 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
+import OfficialBadge from '../official/official-badge';
 import type { FeedPostData } from '../feed-stream';
 
 export interface QuotePostCardProps {
@@ -24,6 +26,14 @@ export default function QuotePostCard({ quotedPost }: QuotePostCardProps) {
         <span className="text-xs font-bold text-white group-hover:text-brand-caribbeanSea transition-colors">
           {quotedPost.author}
         </span>
+        {quotedPost.isOfficial || quotedPost.publisherType === 'official' ? (
+          <OfficialBadge size="xs" showLabel={false} />
+        ) : quotedPost.verified ? (
+          <BlueStarBadge
+            size="xs"
+            category={quotedPost.publisherType === 'page' ? 'business' : undefined}
+          />
+        ) : null}
         <span className="text-xs text-brand-mist">@{quotedPost.handle}</span>
         {quotedPost.time && (
           <span className="text-[11px] text-brand-mist/60 ml-auto">{quotedPost.time}</span>

@@ -8,7 +8,10 @@ import {
   getCurrentUser,
 } from '../supabase/server';
 import type { ActionResponse } from '../profile/profile-actions';
-import { handleIdentityChangeVerificationCheck } from '../verification/blue-star-service';
+import {
+  handleIdentityChangeVerificationCheck,
+  prepareIdentityChangePrecheck,
+} from '../verification/blue-star-service';
 
 function safeRevalidatePath(path: string, type?: 'layout' | 'page') {
   try {
@@ -42,18 +45,16 @@ export async function updateAccountAction(
   }
 
   const serviceSupabase = await createServiceSupabaseClient();
-  let previousDisplayName = user.displayName;
-  if (serviceSupabase) {
-    try {
-      const { data: prevProfile } = await serviceSupabase
-        .from('profiles')
-        .select('display_name')
-        .eq('id', user.id)
-        .maybeSingle();
-      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
-    } catch {
-      // Fallback to session displayName
-    }
+  const identityPrecheck = await prepareIdentityChangePrecheck({
+    supabase,
+    serviceSupabase,
+    userId: user.id,
+    fallbackDisplayName: user.displayName,
+    nextDisplayName: displayName,
+  });
+
+  if (!identityPrecheck.allowed) {
+    return { success: false, error: identityPrecheck.error };
   }
 
   const { error } = await supabase
@@ -72,8 +73,9 @@ export async function updateAccountAction(
   const verificationCheck = serviceSupabase
     ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
         userId: user.id,
-        previousDisplayName,
+        previousDisplayName: identityPrecheck.previousDisplayName,
         nextDisplayName: displayName,
+        wasVerifiedNonOfficial: identityPrecheck.wasVerifiedNonOfficial,
       })
     : { rereviewTriggered: false };
 
