@@ -90,6 +90,17 @@ describe('Sub-Project 3 Task 1 — Canonical Tiers, PayPal-Primary Routing, Env 
       );
     });
 
+    it('instantiates cleanly when global process is undefined (browser-safe guard)', () => {
+      vi.stubGlobal('process', undefined);
+      try {
+        const adapter = new PayPalAdapter();
+        expect(adapter.isConfigured).toBe(false);
+        expect(adapter.providerName).toBe('paypal');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('reuses PAYPAL_CREATOR_PRODUCT_ID in createBillingPlan when configured', async () => {
       process.env.PAYPAL_CREATOR_PRODUCT_ID = 'PROD_TUKUBI_CREATOR_SHARED';
 
@@ -274,9 +285,12 @@ describe('Sub-Project 3 Task 1 — Canonical Tiers, PayPal-Primary Routing, Env 
       expect(sql).toContain('DROP POLICY IF EXISTS "Business owners insert subscription" ON public.business_subscriptions');
       expect(sql).toContain('DROP POLICY IF EXISTS "Business owners update subscription" ON public.business_subscriptions');
 
-      // Protects creator_accounts privileged columns via BEFORE UPDATE trigger
+      // Protects creator_accounts privileged columns via BEFORE INSERT OR UPDATE trigger
       expect(sql).toContain('protect_creator_account_privileged_columns');
-      expect(sql).toContain('BEFORE UPDATE ON public.creator_accounts');
+      expect(sql).toContain('BEFORE INSERT OR UPDATE ON public.creator_accounts');
+      expect(sql).toContain("TG_OP = 'INSERT'");
+      expect(sql).toContain("current_user IN ('postgres', 'supabase_admin', 'service_role')");
+      expect(sql).toContain("'management'");
       expect(sql).toContain('is_verified');
       expect(sql).toContain('kyc_status');
       expect(sql).toContain('payout_threshold_minor');

@@ -54,7 +54,7 @@ CREATE POLICY "Business owners read subscription" ON public.business_subscriptio
         )
     );
 
--- 2. Protect privileged columns on public.creator_accounts from direct client updates
+-- 2. Protect privileged columns on public.creator_accounts from direct client inserts/updates
 CREATE OR REPLACE FUNCTION public.protect_creator_account_privileged_columns()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -64,7 +64,7 @@ AS $$
 DECLARE
     v_is_admin BOOLEAN := false;
 BEGIN
-    IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin') THEN
+    IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin', 'service_role') THEN
         RETURN NEW;
     END IF;
 
@@ -72,7 +72,7 @@ BEGIN
         SELECT EXISTS (
             SELECT 1 FROM public.accounts
             WHERE (profile_id = auth.uid() OR id = auth.uid())
-              AND role IN ('admin', 'super_admin', 'superadmin', 'finance')
+              AND role IN ('admin', 'super_admin', 'superadmin', 'management', 'finance')
         ) INTO v_is_admin;
     END IF;
 
@@ -80,10 +80,18 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    IF OLD.is_verified IS DISTINCT FROM NEW.is_verified
-       OR OLD.kyc_status IS DISTINCT FROM NEW.kyc_status
-       OR OLD.payout_threshold_minor IS DISTINCT FROM NEW.payout_threshold_minor THEN
-        RAISE EXCEPTION 'Privileged creator_accounts columns (is_verified, kyc_status, payout_threshold_minor) cannot be modified directly by client callers';
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.is_verified IS TRUE
+           OR NEW.kyc_status IS DISTINCT FROM 'unverified'
+           OR NEW.payout_threshold_minor IS DISTINCT FROM 5000 THEN
+            RAISE EXCEPTION 'Privileged creator_accounts columns (is_verified, kyc_status, payout_threshold_minor) cannot be set directly by client callers';
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.is_verified IS DISTINCT FROM NEW.is_verified
+           OR OLD.kyc_status IS DISTINCT FROM NEW.kyc_status
+           OR OLD.payout_threshold_minor IS DISTINCT FROM NEW.payout_threshold_minor THEN
+            RAISE EXCEPTION 'Privileged creator_accounts columns (is_verified, kyc_status, payout_threshold_minor) cannot be modified directly by client callers';
+        END IF;
     END IF;
 
     RETURN NEW;
@@ -92,7 +100,7 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_protect_creator_account_privileged_columns ON public.creator_accounts;
 CREATE TRIGGER trg_protect_creator_account_privileged_columns
-    BEFORE UPDATE ON public.creator_accounts
+    BEFORE INSERT OR UPDATE ON public.creator_accounts
     FOR EACH ROW
     EXECUTE FUNCTION public.protect_creator_account_privileged_columns();
 

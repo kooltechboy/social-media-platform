@@ -61,11 +61,12 @@ export class PayPalAdapter implements PSPAdapter {
     this.clientId = config.clientId || (typeof process !== 'undefined' ? process.env?.PAYPAL_CLIENT_ID : '') || '';
     this.clientSecret = config.clientSecret || (typeof process !== 'undefined' ? process.env?.PAYPAL_CLIENT_SECRET : '') || '';
     const envOverride = typeof process !== 'undefined' ? process.env?.PAYPAL_ENVIRONMENT : undefined;
+    const nodeEnv = typeof process !== 'undefined' ? process.env?.NODE_ENV : undefined;
     this.environment =
       config.environment ||
       (envOverride === 'live' || envOverride === 'sandbox'
         ? envOverride
-        : process.env?.NODE_ENV === 'production'
+        : nodeEnv === 'production'
           ? 'live'
           : 'sandbox');
     this.webhookVerifier = config.webhookVerifier;
