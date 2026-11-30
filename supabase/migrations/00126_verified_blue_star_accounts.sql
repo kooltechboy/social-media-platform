@@ -1,6 +1,7 @@
 -- Migration 00126: Verified / Blue Star Accounts System
 -- Extends public.profiles and public.businesses with verification provenance metadata,
--- protects privileged verification columns via BEFORE INSERT OR UPDATE triggers,
+-- protects privileged verification columns via SECURITY INVOKER BEFORE INSERT OR UPDATE triggers,
+-- repairs 00125 creator_accounts trigger to SECURITY INVOKER,
 -- and creates public.verification_requests with strict RLS and partial unique pending index.
 
 -- 1. Extend public.profiles with verification provenance & backfill existing verified/official accounts
@@ -38,30 +39,45 @@ CREATE INDEX IF NOT EXISTS idx_businesses_verification_source
     ON public.businesses(verification_source)
     WHERE is_verified = true;
 
--- 3. Protect privileged verification columns on public.profiles from direct client mutation
-CREATE OR REPLACE FUNCTION public.protect_profile_verification_columns()
-RETURNS TRIGGER
-LANGUAGE plpgsql
+-- 3. Narrow SECURITY DEFINER admin lookup helper (triggers themselves stay SECURITY INVOKER)
+CREATE OR REPLACE FUNCTION public.is_verification_admin(
+    p_uid UUID,
+    p_include_finance BOOLEAN DEFAULT false
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-DECLARE
-    v_is_admin BOOLEAN := false;
-BEGIN
-    IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin', 'service_role') THEN
-        RETURN NEW;
-    END IF;
-
-    IF auth.uid() IS NOT NULL THEN
-        SELECT EXISTS (
+    SELECT CASE
+        WHEN p_uid IS NULL THEN false
+        ELSE EXISTS (
             SELECT 1 FROM public.accounts
-            WHERE (profile_id = auth.uid() OR id = auth.uid())
-              AND role IN ('admin', 'super_admin', 'superadmin', 'management')
+            WHERE (profile_id = p_uid OR id = p_uid)
               AND (status IS NULL OR status = 'active')
-        ) INTO v_is_admin;
-    END IF;
+              AND (
+                  role IN ('admin', 'super_admin', 'superadmin', 'management')
+                  OR (p_include_finance AND role = 'finance')
+              )
+        )
+    END;
+$$;
 
-    IF v_is_admin THEN
+REVOKE ALL ON FUNCTION public.is_verification_admin(UUID, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_verification_admin(UUID, BOOLEAN) TO authenticated, service_role;
+
+-- 4. Protect privileged verification columns on public.profiles from direct client mutation
+CREATE OR REPLACE FUNCTION public.protect_profile_verification_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF auth.role() = 'service_role'
+       OR current_user IN ('postgres', 'supabase_admin', 'service_role')
+       OR public.is_verification_admin(auth.uid(), false) THEN
         RETURN NEW;
     END IF;
 
@@ -95,30 +111,17 @@ CREATE TRIGGER trg_protect_profile_verification_columns
     FOR EACH ROW
     EXECUTE FUNCTION public.protect_profile_verification_columns();
 
--- 4. Protect privileged verification columns on public.businesses from direct client mutation
+-- 5. Protect privileged verification columns on public.businesses from direct client mutation
 CREATE OR REPLACE FUNCTION public.protect_business_verification_columns()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
-DECLARE
-    v_is_admin BOOLEAN := false;
 BEGIN
-    IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin', 'service_role') THEN
-        RETURN NEW;
-    END IF;
-
-    IF auth.uid() IS NOT NULL THEN
-        SELECT EXISTS (
-            SELECT 1 FROM public.accounts
-            WHERE (profile_id = auth.uid() OR id = auth.uid())
-              AND role IN ('admin', 'super_admin', 'superadmin', 'management')
-              AND (status IS NULL OR status = 'active')
-        ) INTO v_is_admin;
-    END IF;
-
-    IF v_is_admin THEN
+    IF auth.role() = 'service_role'
+       OR current_user IN ('postgres', 'supabase_admin', 'service_role')
+       OR public.is_verification_admin(auth.uid(), false) THEN
         RETURN NEW;
     END IF;
 
@@ -148,7 +151,39 @@ CREATE TRIGGER trg_protect_business_verification_columns
     FOR EACH ROW
     EXECUTE FUNCTION public.protect_business_verification_columns();
 
--- 5. Create public.verification_requests table + partial unique pending index + strict RLS
+-- 6. Repair 00125 creator_accounts column protection trigger to SECURITY INVOKER
+CREATE OR REPLACE FUNCTION public.protect_creator_account_privileged_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF auth.role() = 'service_role'
+       OR current_user IN ('postgres', 'supabase_admin', 'service_role')
+       OR public.is_verification_admin(auth.uid(), true) THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.is_verified IS TRUE
+           OR NEW.kyc_status IS DISTINCT FROM 'unverified'
+           OR NEW.payout_threshold_minor IS DISTINCT FROM 5000 THEN
+            RAISE EXCEPTION 'Privileged creator_accounts columns (is_verified, kyc_status, payout_threshold_minor) cannot be set directly by client callers';
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.is_verified IS DISTINCT FROM NEW.is_verified
+           OR OLD.kyc_status IS DISTINCT FROM NEW.kyc_status
+           OR OLD.payout_threshold_minor IS DISTINCT FROM NEW.payout_threshold_minor THEN
+            RAISE EXCEPTION 'Privileged creator_accounts columns (is_verified, kyc_status, payout_threshold_minor) cannot be modified directly by client callers';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+-- 7. Create public.verification_requests table + partial unique pending index + strict RLS
 CREATE TABLE IF NOT EXISTS public.verification_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     requester_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -188,12 +223,7 @@ CREATE POLICY "Requesters and admins read verification requests"
     TO authenticated
     USING (
         auth.uid() = requester_id
-        OR EXISTS (
-            SELECT 1 FROM public.accounts
-            WHERE (profile_id = auth.uid() OR id = auth.uid())
-              AND role IN ('admin', 'super_admin', 'superadmin', 'management')
-              AND (status IS NULL OR status = 'active')
-        )
+        OR public.is_verification_admin(auth.uid(), false)
     );
 
 DROP POLICY IF EXISTS "Requesters submit pending verification requests" ON public.verification_requests;
@@ -208,6 +238,18 @@ CREATE POLICY "Requesters submit pending verification requests"
         AND reviewed_at IS NULL
         AND decision_note IS NULL
         AND trigger_reason = 'applicant_request'
+        AND (
+            (target_type = 'profile' AND target_id = auth.uid())
+            OR (
+                target_type = 'business'
+                AND EXISTS (
+                    SELECT 1 FROM public.businesses b
+                    WHERE b.id = target_id
+                      AND b.owner_id = auth.uid()
+                      AND b.deleted_at IS NULL
+                )
+            )
+        )
     );
 
 GRANT SELECT, INSERT ON public.verification_requests TO authenticated;

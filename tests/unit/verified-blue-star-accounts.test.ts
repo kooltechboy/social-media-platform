@@ -1011,4 +1011,325 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
       expect(profileRow.is_verified).toBe(false);
     });
   });
+
+  describe('6. Reviewer Audit Fixes — SECURITY INVOKER Triggers, Target Ownership RLS, SALE Recovery & Standing Checks', () => {
+    it('uses SECURITY INVOKER on all three protection trigger functions and SECURITY DEFINER only on is_verification_admin helper', () => {
+      const sql = fs.readFileSync(
+        path.resolve(process.cwd(), 'supabase/migrations/00126_verified_blue_star_accounts.sql'),
+        'utf8'
+      );
+
+      expect(sql).toContain('CREATE OR REPLACE FUNCTION public.is_verification_admin');
+      expect(sql).toContain('REVOKE ALL ON FUNCTION public.is_verification_admin(UUID, BOOLEAN) FROM PUBLIC');
+      expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.is_verification_admin(UUID, BOOLEAN) TO authenticated, service_role');
+
+      const extractFnBlock = (fnName: string) => {
+        const start = sql.indexOf(`CREATE OR REPLACE FUNCTION public.${fnName}`);
+        expect(start).toBeGreaterThan(-1);
+        const end = sql.indexOf('$$;', start);
+        expect(end).toBeGreaterThan(start);
+        return sql.slice(start, end);
+      };
+
+      const adminFn = extractFnBlock('is_verification_admin');
+      expect(adminFn).toContain('SECURITY DEFINER');
+
+      for (const triggerFn of [
+        'protect_profile_verification_columns',
+        'protect_business_verification_columns',
+        'protect_creator_account_privileged_columns',
+      ]) {
+        const block = extractFnBlock(triggerFn);
+        expect(block).toContain('SECURITY INVOKER');
+        expect(block).not.toContain('SECURITY DEFINER');
+        expect(block).toContain('public.is_verification_admin');
+      }
+
+      // verification_requests INSERT policy enforces target_type/target_id ownership
+      expect(sql).toContain("target_type = 'profile' AND target_id = auth.uid()");
+      expect(sql).toMatch(/target_type\s*=\s*'business'\s+AND\s+EXISTS/i);
+      expect(sql).toContain('b.owner_id = auth.uid()');
+      expect(sql).toContain('b.deleted_at IS NULL');
+    });
+
+    it('restores Blue Star on PAYMENT.SALE.COMPLETED after past_due recovery (both recurring and initial-window)', async () => {
+      process.env.PAYPAL_CLIENT_ID = 'pp_id';
+      process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+      process.env.PAYPAL_WEBHOOK_ID = 'WH_ID_RECOVERY';
+
+      const buildRecoveryMock = (actCreatedAt: string, currentSubStatus: string) => {
+        const state = {
+          profile: {
+            id: 'u-rec-1',
+            status: 'active',
+            deleted_at: null,
+            is_verified: false,
+            is_official: false,
+            verification_source: 'none',
+          },
+          biz: {
+            id: 'biz-rec-1',
+            owner_id: 'u-rec-1',
+            is_verified: false,
+            verification_source: 'none',
+            deleted_at: null,
+          },
+        };
+
+        const mockSupabase = {
+          from: (table: string) => {
+            if (table === 'payment_webhooks') {
+              return {
+                insert: async () => ({ error: null }),
+                update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+              };
+            }
+            if (table === 'commercial_subscriptions') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        id: 'comm-rec-1',
+                        subscriber_id: 'u-rec-1',
+                        target_type: 'business',
+                        target_id: 'biz-rec-1',
+                        tier_id: 'seller_pro',
+                        billing_interval: 'monthly',
+                        price_minor: 0,
+                        currency: 'USD',
+                        status: currentSubStatus,
+                        current_period_start: actCreatedAt,
+                        current_period_end: new Date(Date.now() + 86400000).toISOString(),
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+                update: () => ({
+                  eq: async () => ({ error: null }),
+                }),
+              };
+            }
+            if (table === 'business_subscriptions') {
+              return {
+                upsert: async () => ({ error: null }),
+                update: () => ({ eq: async () => ({ error: null }) }),
+              };
+            }
+            if (table === 'subscriptions') {
+              return {
+                select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+              };
+            }
+            if (table === 'payment_transactions') {
+              return {
+                select: () => ({
+                  eq: (_col: string, key: string) => ({
+                    maybeSingle: async () =>
+                      key === 'sub_act_I-PP-REC-1'
+                        ? { data: { id: 'tx-act-rec', created_at: actCreatedAt }, error: null }
+                        : { data: null, error: null },
+                  }),
+                }),
+              };
+            }
+            if (table === 'profiles') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: state.profile, error: null }),
+                  }),
+                }),
+                update: (payload: any) => ({
+                  eq: async () => {
+                    state.profile = { ...state.profile, ...payload };
+                    return { error: null };
+                  },
+                }),
+              };
+            }
+            if (table === 'businesses') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: state.biz, error: null }),
+                  }),
+                }),
+                update: (payload: any) => ({
+                  eq: async () => {
+                    state.biz = { ...state.biz, ...payload };
+                    return { error: null };
+                  },
+                }),
+              };
+            }
+            if (table === 'creator_accounts') {
+              return { update: () => ({ eq: async () => ({ error: null }) }) };
+            }
+            return { insert: async () => ({ error: null }) };
+          },
+        };
+
+        return { state, mockSupabase };
+      };
+
+      const runSaleEvent = async (
+        eventId: string,
+        actCreatedAt: string,
+        currentSubStatus: string
+      ) => {
+        vi.resetModules();
+        const { state, mockSupabase } = buildRecoveryMock(actCreatedAt, currentSubStatus);
+        vi.doMock('next/server', () => ({
+          NextRequest: Request,
+          NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+        }));
+        vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+          createServiceSupabaseClient: async () => mockSupabase,
+        }));
+        vi.spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+          .mockResolvedValueOnce({ ok: true, json: async () => ({ verification_status: 'SUCCESS' }) } as Response);
+
+        const { POST } = await import('../../apps/web/src/app/api/payments/webhooks/[provider]/route');
+        const res = await POST(
+          new Request('http://localhost/api/payments/webhooks/paypal', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'paypal-auth-algo': 'SHA256withRSA',
+              'paypal-cert-url': 'https://api.sandbox.paypal.com/cert.pem',
+              'paypal-transmission-id': `trans_${eventId}`,
+              'paypal-transmission-sig': 'valid_sig',
+              'paypal-transmission-time': '2026-11-29T20:00:00Z',
+            },
+            body: JSON.stringify({
+              id: eventId,
+              event_type: 'PAYMENT.SALE.COMPLETED',
+              resource: {
+                id: `SALE_${eventId}`,
+                billing_agreement_id: 'I-PP-REC-1',
+                create_time: new Date().toISOString(),
+                amount: { total: '0.00', currency: 'USD' },
+              },
+            }),
+          }) as never,
+          { params: Promise.resolve({ provider: 'paypal' }) }
+        );
+        expect(res.status).toBe(200);
+        return state;
+      };
+
+      // 1. Recurring cycle recovery (30d after activation)
+      const recurringState = await runSaleEvent(
+        'WH-SALE-REC-1',
+        new Date(Date.now() - 30 * 86400000).toISOString(),
+        'past_due'
+      );
+      expect(recurringState.profile.is_verified).toBe(true);
+      expect(recurringState.profile.verification_source).toBe('subscription');
+      expect(recurringState.biz.is_verified).toBe(true);
+      expect(recurringState.biz.verification_source).toBe('subscription');
+
+      // 2. Initial-window recovery (5m after activation while past_due)
+      const initialState = await runSaleEvent(
+        'WH-SALE-REC-2',
+        new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        'past_due'
+      );
+      expect(initialState.profile.is_verified).toBe(true);
+      expect(initialState.profile.verification_source).toBe('subscription');
+      expect(initialState.biz.is_verified).toBe(true);
+    });
+
+    it('blocks subscription Blue Star grant for pending_deletion, deleted_at, and suspended/banned/disabled accounts', async () => {
+      const { syncSubscriberBlueStar } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+
+      const scenarios = [
+        {
+          name: 'pending_deletion profile',
+          profile: {
+            id: 'u-del-1',
+            status: 'pending_deletion',
+            deleted_at: null,
+            is_verified: false,
+            is_official: false,
+            verification_source: 'none',
+          },
+          account: { status: 'active' },
+        },
+        {
+          name: 'soft-deleted profile (deleted_at set)',
+          profile: {
+            id: 'u-del-2',
+            status: 'active',
+            deleted_at: '2026-11-29T00:00:00Z',
+            is_verified: false,
+            is_official: false,
+            verification_source: 'none',
+          },
+          account: { status: 'active' },
+        },
+        {
+          name: 'suspended account status in public.accounts',
+          profile: {
+            id: 'u-acc-susp',
+            status: 'active',
+            deleted_at: null,
+            is_verified: false,
+            is_official: false,
+            verification_source: 'none',
+          },
+          account: { status: 'suspended' },
+        },
+      ];
+
+      for (const s of scenarios) {
+        const updates: any[] = [];
+        const mockSupabase = {
+          from: (table: string) => {
+            if (table === 'profiles') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: s.profile, error: null }),
+                  }),
+                }),
+                update: (payload: any) => ({
+                  eq: async () => {
+                    updates.push(payload);
+                    return { error: null };
+                  },
+                }),
+              };
+            }
+            if (table === 'accounts') {
+              return {
+                select: () => ({
+                  or: () => ({
+                    maybeSingle: async () => ({ data: s.account, error: null }),
+                  }),
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: s.account, error: null }),
+                  }),
+                }),
+              };
+            }
+            return { update: () => ({ eq: async () => ({ error: null }) }) };
+          },
+        };
+
+        await syncSubscriberBlueStar(mockSupabase as any, {
+          userId: s.profile.id,
+          tierId: 'user_premium',
+          status: 'active',
+        });
+
+        expect(updates, `Expected zero updates for ${s.name}`).toHaveLength(0);
+      }
+    });
+  });
 });

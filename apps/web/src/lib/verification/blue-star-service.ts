@@ -31,6 +31,13 @@ const INELIGIBLE_PROFILE_STATUSES = new Set<string>([
   'banned',
   'deactivated',
   'deleted',
+  'pending_deletion',
+]);
+const INELIGIBLE_ACCOUNT_STATUSES = new Set<string>([
+  'suspended',
+  'banned',
+  'disabled',
+  'deactivated',
 ]);
 
 export function isQualifyingBlueStarTier(tierId?: string | null): boolean {
@@ -115,6 +122,35 @@ async function safeUpdateEq(
   }
 }
 
+async function isAccountStandingGood(supabase: any, userId: string): Promise<boolean> {
+  if (!hasFrom(supabase) || !userId) return true;
+  try {
+    const ref = supabase.from('accounts');
+    if (!ref || typeof ref.select !== 'function') return true;
+    const sel = ref.select('status');
+    if (!sel) return true;
+
+    let res: any = null;
+    if (typeof sel.or === 'function') {
+      const orChain = sel.or(`profile_id.eq.${userId},id.eq.${userId}`);
+      if (orChain && typeof orChain.maybeSingle === 'function') {
+        res = await orChain.maybeSingle();
+      }
+    } else if (typeof sel.eq === 'function') {
+      const eqChain = sel.eq('profile_id', userId);
+      if (eqChain && typeof eqChain.maybeSingle === 'function') {
+        res = await eqChain.maybeSingle();
+      }
+    }
+
+    if (res?.error || !res?.data) return true;
+    const accountStatus = String(res.data.status || 'active').toLowerCase();
+    return !INELIGIBLE_ACCOUNT_STATUSES.has(accountStatus);
+  } catch {
+    return true;
+  }
+}
+
 async function syncCreatorAccountVerified(
   supabase: any,
   profileId: string,
@@ -158,7 +194,7 @@ export async function grantVerification(
     const { data: profile, supported } = await safeSelectMaybeSingle(
       supabase,
       'profiles',
-      'id, status, is_verified, is_official, verification_source, verification_category',
+      'id, status, deleted_at, is_verified, is_official, verification_source, verification_category',
       'id',
       params.targetId
     );
@@ -169,6 +205,10 @@ export async function grantVerification(
     const status = String(profile.status || 'active').toLowerCase();
     if (INELIGIBLE_PROFILE_STATUSES.has(status) || profile.deleted_at) {
       return { granted: false, reason: 'Profile is suspended, banned, or deleted' };
+    }
+
+    if (params.source === 'subscription' && !(await isAccountStandingGood(supabase, params.targetId))) {
+      return { granted: false, reason: 'Account is suspended, banned, or disabled' };
     }
 
     if (
@@ -235,13 +275,15 @@ export async function grantVerification(
       const { data: ownerProfile } = await safeSelectMaybeSingle(
         supabase,
         'profiles',
-        'id, status',
+        'id, status, deleted_at',
         'id',
         business.owner_id
       );
       if (
-        ownerProfile &&
-        INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase())
+        (ownerProfile &&
+          (INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase()) ||
+            ownerProfile.deleted_at)) ||
+        !(await isAccountStandingGood(supabase, business.owner_id))
       ) {
         return { granted: false, reason: 'Business owner is not in good standing' };
       }

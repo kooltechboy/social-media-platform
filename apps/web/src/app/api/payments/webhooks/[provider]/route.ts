@@ -394,6 +394,13 @@ export async function POST(
 
             if (commSub) {
               const initialCommAlreadyAccounted = isWithinInitialCycle(commSub.current_period_start);
+              const resolvedBizId =
+                commSub.target_type === 'business'
+                  ? commSub.target_id
+                  : BUSINESS_SYNCED_TIERS.has(commSub.tier_id)
+                    ? await resolveOwnedBusinessId(supabase, commSub.subscriber_id)
+                    : null;
+
               if (!initialCommAlreadyAccounted) {
                 const durationDays = commSub.billing_interval === 'annual' ? 365 : 30;
                 const baseMs = Math.max(nowMs, new Date(commSub.current_period_end || 0).getTime());
@@ -409,26 +416,20 @@ export async function POST(
                   })
                   .eq('id', commSub.id);
 
-                if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
-                  const bizId =
-                    commSub.target_type === 'business'
-                      ? commSub.target_id
-                      : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
-                  if (bizId) {
-                    await supabase
-                      .from('business_subscriptions')
-                      .upsert(
-                        {
-                          business_id: bizId,
-                          plan_id: commSub.tier_id,
-                          status: 'active',
-                          current_period_start: nowIso,
-                          current_period_end: nextEndIso,
-                          updated_at: nowIso,
-                        },
-                        { onConflict: 'business_id' }
-                      );
-                  }
+                if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id) && resolvedBizId) {
+                  await supabase
+                    .from('business_subscriptions')
+                    .upsert(
+                      {
+                        business_id: resolvedBizId,
+                        plan_id: commSub.tier_id,
+                        status: 'active',
+                        current_period_start: nowIso,
+                        current_period_end: nextEndIso,
+                        updated_at: nowIso,
+                      },
+                      { onConflict: 'business_id' }
+                    );
                 }
 
                 const grossMinor = parsedSaleMinor || Number(commSub.price_minor || 0);
@@ -454,6 +455,27 @@ export async function POST(
                     sellerCategory: 'business',
                   });
                 }
+              } else if (commSub.status && commSub.status !== 'active') {
+                await supabase
+                  .from('commercial_subscriptions')
+                  .update({ status: 'active', updated_at: nowIso })
+                  .eq('id', commSub.id);
+
+                if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id) && resolvedBizId) {
+                  await supabase
+                    .from('business_subscriptions')
+                    .update({ status: 'active', updated_at: nowIso })
+                    .eq('business_id', resolvedBizId);
+                }
+              }
+
+              if (commSub.subscriber_id) {
+                await syncSubscriberBlueStar(supabase, {
+                  userId: commSub.subscriber_id,
+                  businessId: resolvedBizId,
+                  tierId: commSub.tier_id,
+                  status: 'active',
+                });
               }
             }
 
