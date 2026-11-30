@@ -11,6 +11,7 @@ import {
   resolveOwnedBusinessId,
 } from '@/lib/payments/subscription-sync';
 import { sanitizeReturnUrl } from '@/lib/payments/return-url';
+import { syncSubscriberBlueStar } from '@/lib/verification/blue-star-service';
 
 export async function POST(request: NextRequest) {
   try {
@@ -319,11 +320,14 @@ export async function DELETE(request: NextRequest) {
         .update({ status: 'canceled', cancel_at_period_end: true, updated_at: nowIso })
         .eq('id', subscriptionId);
 
+      let canceledBizId: string | null =
+        commSub.target_type === 'business' ? commSub.target_id : null;
       if (BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
         const bizId =
           commSub.target_type === 'business'
             ? commSub.target_id
             : await resolveOwnedBusinessId(supabase, user.id);
+        canceledBizId = bizId;
         if (bizId) {
           await supabase
             .from('business_subscriptions')
@@ -331,6 +335,13 @@ export async function DELETE(request: NextRequest) {
             .eq('business_id', bizId);
         }
       }
+
+      await syncSubscriberBlueStar(supabase, {
+        userId: user.id,
+        businessId: canceledBizId,
+        tierId: commSub.tier_id,
+        status: 'canceled',
+      });
 
       return NextResponse.json({ success: true, message: 'Subscription canceled' });
     }

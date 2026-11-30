@@ -261,7 +261,7 @@ export async function hydratePostsEngagement(
             spAuthor = spBiz.name;
             spHandle = spBiz.slug;
             spAvatar = spBiz.avatar_url || null;
-            spVerified = spBiz.is_verified ?? true;
+            spVerified = spBiz.is_verified ?? false;
           } else if (sp.publisher_type === 'official' || isSpOfficial) {
             spAuthor = 'TUKUBI';
             spHandle = 'tukubi';
@@ -427,7 +427,7 @@ export async function hydratePostsEngagement(
       displayAuthor = business.name;
       displayHandle = business.slug;
       displayAvatar = business.avatar_url || null;
-      isVerified = business.is_verified ?? true;
+      isVerified = business.is_verified ?? false;
     } else if (publisherType === 'official' || isPostOfficial) {
       displayAuthor = 'TUKUBI';
       displayHandle = 'tukubi';

@@ -498,7 +498,7 @@ export default function FeedStream({
                 authorId: postWithProfile.author_id,
                 author: profile?.display_name || 'Caribbean Member',
                 handle: profile?.username || 'member',
-                verified: profile?.is_verified ?? true,
+                verified: profile?.is_verified ?? false,
                 isOfficial: postWithProfile.is_official || profile?.is_official || false,
                 isPinned: postWithProfile.is_pinned || false,
                 officialContentType: postWithProfile.official_content_type || undefined,

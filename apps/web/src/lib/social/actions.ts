@@ -447,13 +447,13 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
     let dAuthor = prof?.display_name || user.displayName || 'Caribbean Member';
     let dHandle = prof?.username || user.username || 'member';
     let dAvatar = prof?.avatar_url || user.avatarUrl || null;
-    let dVerified = prof?.is_verified ?? true;
+    let dVerified = prof?.is_verified ?? false;
 
     if (publisherType === 'page' && biz) {
       dAuthor = biz.name;
       dHandle = biz.slug;
       dAvatar = biz.avatar_url || null;
-      dVerified = biz.is_verified ?? true;
+      dVerified = biz.is_verified ?? false;
     } else if (publisherType === 'official' || isOfficialPost) {
       dAuthor = 'TUKUBI';
       dHandle = 'tukubi';
@@ -835,13 +835,13 @@ export async function createPostAction(_prev: PostActionState, formData: FormDat
   let displayAuthor = profile?.display_name || user.displayName || 'Caribbean Member';
   let displayHandle = profile?.username || user.username || 'member';
   let displayAvatar = profile?.avatar_url || user.avatarUrl || null;
-  let isVerified = profile?.is_verified ?? true;
+  let isVerified = profile?.is_verified ?? false;
 
   if (publisherType === 'page' && business) {
     displayAuthor = business.name;
     displayHandle = business.slug;
     displayAvatar = business.avatar_url || null;
-    isVerified = business.is_verified ?? true;
+    isVerified = business.is_verified ?? false;
   } else if (publisherType === 'official' || isOfficialPost) {
     displayAuthor = 'TUKUBI';
     displayHandle = 'tukubi';

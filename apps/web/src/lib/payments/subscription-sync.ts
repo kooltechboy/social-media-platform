@@ -5,6 +5,7 @@ import {
   resolvePayPalPlanId,
   type AccountCategory,
 } from '@caribbean/payments';
+import { syncSubscriberBlueStar } from '../verification/blue-star-service';
 
 export type ParsedSubscriptionCustomId =
   | {
@@ -355,6 +356,13 @@ export async function activatePlatformSubscription(
       transactionId = tx.id;
     }
   }
+
+  await syncSubscriberBlueStar(supabase, {
+    userId: params.userId,
+    businessId: resolvedBusinessId,
+    tierId: params.tierId,
+    status: 'active',
+  });
 
   return {
     activated: true,

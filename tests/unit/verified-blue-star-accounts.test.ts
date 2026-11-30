@@ -1,0 +1,1014 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+
+vi.mock('next/cache', () => ({
+  revalidatePath: vi.fn(),
+}));
+
+describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Subscription Sync, Null-Default Fixes & Anti-Impersonation', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+  });
+
+  describe('1. Migration 00126 Schema, Triggers, RLS & Database Table Union', () => {
+    it('defines profiles & businesses verification metadata, protection triggers, and verification_requests RLS in 00126', () => {
+      const migrationPath = path.resolve(
+        process.cwd(),
+        'supabase/migrations/00126_verified_blue_star_accounts.sql'
+      );
+      expect(fs.existsSync(migrationPath)).toBe(true);
+
+      const sql = fs.readFileSync(migrationPath, 'utf8');
+
+      // Profiles extensions & backfill
+      expect(sql).toContain('ALTER TABLE public.profiles');
+      expect(sql).toContain('verification_source');
+      expect(sql).toContain("CHECK (verification_source IN ('none', 'subscription', 'application', 'admin', 'official'))");
+      expect(sql).toContain('verified_at');
+      expect(sql).toContain('verified_by');
+      expect(sql).toContain('verification_category');
+      expect(sql).toContain("CASE WHEN is_official = true THEN 'official' ELSE 'admin' END");
+
+      // Businesses extensions & backfill
+      expect(sql).toContain('ALTER TABLE public.businesses');
+      expect(sql).toContain("CHECK (verification_source IN ('none', 'subscription', 'application', 'admin'))");
+
+      // BEFORE INSERT OR UPDATE triggers protecting privileged columns
+      expect(sql).toContain('protect_profile_verification_columns');
+      expect(sql).toContain('BEFORE INSERT OR UPDATE ON public.profiles');
+      expect(sql).toContain('protect_business_verification_columns');
+      expect(sql).toContain('BEFORE INSERT OR UPDATE ON public.businesses');
+      expect(sql).toContain("current_user IN ('postgres', 'supabase_admin', 'service_role')");
+      expect(sql).toContain("role IN ('admin', 'super_admin', 'superadmin', 'management')");
+      expect(sql).toContain('NEW.is_official IS TRUE');
+
+      // verification_requests table, partial unique index & RLS
+      expect(sql).toContain('CREATE TABLE IF NOT EXISTS public.verification_requests');
+      expect(sql).toContain("CHECK (target_type IN ('profile', 'business'))");
+      expect(sql).toContain("CHECK (status IN ('pending', 'approved', 'rejected', 'revoked', 'resubmission_required'))");
+      expect(sql).toContain("CHECK (trigger_reason IN ('applicant_request', 'handle_change_rereview', 'display_name_rereview'))");
+      expect(sql).toContain('idx_verification_requests_open_pending');
+      expect(sql).toContain("WHERE status = 'pending'");
+      expect(sql).toContain('ALTER TABLE public.verification_requests ENABLE ROW LEVEL SECURITY');
+      expect(sql).toContain("trigger_reason = 'applicant_request'");
+      expect(sql).toContain('reviewed_by IS NULL');
+      expect(sql).toContain('reviewed_at IS NULL');
+      expect(sql).not.toMatch(/CREATE\s+POLICY[\s\S]*ON\s+public\.verification_requests\s+FOR\s+(UPDATE|DELETE)/i);
+    });
+
+    it('registers verification_requests in @caribbean/database Table union', () => {
+      const dbIndex = fs.readFileSync(
+        path.resolve(process.cwd(), 'packages/database/src/index.ts'),
+        'utf8'
+      );
+      expect(dbIndex).toContain("'verification_requests'");
+    });
+  });
+
+  describe('2. Null-Default Verification Bug Fixes (?? false instead of ?? true)', () => {
+    it('eliminates all is_verified ?? true fallbacks across feed-stream, social/actions, and hydrate-posts', () => {
+      const files = [
+        'apps/web/src/components/feed-stream.tsx',
+        'apps/web/src/lib/social/actions.ts',
+        'apps/web/src/lib/feed/hydrate-posts.ts',
+      ];
+      for (const rel of files) {
+        const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+        expect(src).not.toMatch(/is_verified\s*\?\?\s*true/);
+      }
+    });
+
+    it('hydrates null/undefined profile and business is_verified as false while preserving official true', async () => {
+      const { hydratePostsEngagement } = await import('../../apps/web/src/lib/feed/hydrate-posts');
+
+      const rawPosts = [
+        {
+          id: 'post-null-biz',
+          author_id: 'user-1',
+          content: 'Business post with null is_verified',
+          created_at: new Date().toISOString(),
+          publisher_type: 'page',
+          page_id: 'biz-1',
+          profiles: { id: 'user-1', display_name: 'Owner', username: 'owner', is_verified: null, is_official: false },
+          businesses: { id: 'biz-1', name: 'Unverified Biz', slug: 'unverified-biz', is_verified: null },
+        },
+        {
+          id: 'post-with-quoted-biz',
+          author_id: 'user-2',
+          content: 'Sharing a page post',
+          created_at: new Date().toISOString(),
+          shared_post_id: 'quoted-biz-post',
+          profiles: { id: 'user-2', display_name: 'Member', username: 'member2', is_verified: undefined, is_official: false },
+        },
+        {
+          id: 'post-official',
+          author_id: 'tukubi-id',
+          content: 'Official platform update',
+          created_at: new Date().toISOString(),
+          publisher_type: 'official',
+          is_official: true,
+          profiles: { id: 'tukubi-id', display_name: 'TUKUBI', username: 'tukubi', is_verified: true, is_official: true },
+        },
+      ];
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'posts') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  in: async () => ({
+                    data: [
+                      {
+                        id: 'quoted-biz-post',
+                        author_id: 'user-1',
+                        content: 'Quoted business',
+                        created_at: new Date().toISOString(),
+                        publisher_type: 'page',
+                        page_id: 'biz-1',
+                        profiles: { id: 'user-1', display_name: 'Owner', username: 'owner', is_verified: false, is_official: false },
+                        businesses: { id: 'biz-1', name: 'Unverified Biz', slug: 'unverified-biz', is_verified: undefined },
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            select: () => ({
+              eq: () => ({
+                in: async () => ({ data: [], error: null }),
+              }),
+              in: async () => ({ data: [], error: null }),
+            }),
+          };
+        },
+      };
+
+      const hydrated = await hydratePostsEngagement(rawPosts, mockSupabase as any);
+      const bizPost = hydrated.find((p) => p.id === 'post-null-biz');
+      const memberPost = hydrated.find((p) => p.id === 'post-with-quoted-biz');
+      const officialPost = hydrated.find((p) => p.id === 'post-official');
+
+      expect(bizPost?.verified).toBe(false);
+      expect(memberPost?.verified).toBe(false);
+      expect(memberPost?.sharedPost?.verified).toBe(false);
+      expect(officialPost?.verified).toBe(true);
+      expect(officialPost?.isOfficial).toBe(true);
+    });
+  });
+
+  describe('3. Blue Star Domain Service (blue-star-service.ts)', () => {
+    it('exports canonical QUALIFYING_BLUE_STAR_TIERS and isQualifyingBlueStarTier()', async () => {
+      const { QUALIFYING_BLUE_STAR_TIERS, isQualifyingBlueStarTier } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+
+      expect(Array.from(QUALIFYING_BLUE_STAR_TIERS).sort()).toEqual([
+        'business_plus',
+        'creator_plus',
+        'creator_pro',
+        'enterprise',
+        'seller_pro',
+        'user_premium',
+      ]);
+
+      expect(isQualifyingBlueStarTier('user_premium')).toBe(true);
+      expect(isQualifyingBlueStarTier('creator_plus')).toBe(true);
+      expect(isQualifyingBlueStarTier('creator_pro')).toBe(true);
+      expect(isQualifyingBlueStarTier('seller_pro')).toBe(true);
+      expect(isQualifyingBlueStarTier('business_plus')).toBe(true);
+      expect(isQualifyingBlueStarTier('enterprise')).toBe(true);
+      expect(isQualifyingBlueStarTier('free_starter')).toBe(false);
+      expect(isQualifyingBlueStarTier('business_free')).toBe(false);
+      expect(isQualifyingBlueStarTier(null)).toBe(false);
+    });
+
+    it('grants subscription Blue Star on active qualifying tier, syncs creator_accounts & businesses, and skips suspended profiles', async () => {
+      const { syncSubscriberBlueStar } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+
+      const updates: Array<{ table: string; payload: any; filter: string }> = [];
+      let profileRow: any = {
+        id: 'u-1',
+        status: 'active',
+        is_verified: false,
+        is_official: false,
+        verification_source: 'none',
+      };
+      let businessRow: any = {
+        id: 'biz-1',
+        owner_id: 'u-1',
+        is_verified: false,
+        verification_source: 'none',
+      };
+
+      const makeMock = () => ({
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async (_col: string, val: string) => {
+                  updates.push({ table, payload, filter: val });
+                  profileRow = { ...profileRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'businesses') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: businessRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async (_col: string, val: string) => {
+                  updates.push({ table, payload, filter: val });
+                  businessRow = { ...businessRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: (payload: any) => ({
+                eq: async (_col: string, val: string) => {
+                  updates.push({ table, payload, filter: val });
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: async () => ({ data: [], error: null }),
+              }),
+            }),
+          };
+        },
+      });
+
+      await syncSubscriberBlueStar(makeMock() as any, {
+        userId: 'u-1',
+        businessId: 'biz-1',
+        tierId: 'seller_pro',
+        status: 'active',
+      });
+
+      expect(profileRow.is_verified).toBe(true);
+      expect(profileRow.verification_source).toBe('subscription');
+      expect(businessRow.is_verified).toBe(true);
+      expect(businessRow.verification_source).toBe('subscription');
+      expect(updates.some((u) => u.table === 'creator_accounts' && u.payload.is_verified === true)).toBe(true);
+
+      // Suspended profile must NOT be granted Blue Star
+      updates.length = 0;
+      profileRow = {
+        id: 'u-susp',
+        status: 'suspended',
+        is_verified: false,
+        is_official: false,
+        verification_source: 'none',
+      };
+      await syncSubscriberBlueStar(makeMock() as any, {
+        userId: 'u-susp',
+        tierId: 'user_premium',
+        status: 'active',
+      });
+      expect(profileRow.is_verified).toBe(false);
+      expect(updates).toHaveLength(0);
+    });
+
+    it('preserves application/admin/official verification on both activation and cancellation, and only revokes subscription when no active sub remains', async () => {
+      const { syncSubscriberBlueStar } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+
+      let profileRow: any = {
+        id: 'u-merit',
+        status: 'active',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'application',
+      };
+      let activeCommSubs: any[] = [];
+      const updates: Array<{ table: string; payload: any }> = [];
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  updates.push({ table, payload });
+                  profileRow = { ...profileRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'commercial_subscriptions') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: async () => ({ data: activeCommSubs, error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: (payload: any) => ({
+                eq: async () => {
+                  updates.push({ table, payload });
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          };
+        },
+      };
+
+      // 1. Must NOT downgrade 'application' to 'subscription'
+      await syncSubscriberBlueStar(mockSupabase as any, {
+        userId: 'u-merit',
+        tierId: 'creator_pro',
+        status: 'active',
+      });
+      expect(profileRow.verification_source).toBe('application');
+
+      // 2. Must NOT revoke 'application' on subscription cancellation
+      await syncSubscriberBlueStar(mockSupabase as any, {
+        userId: 'u-merit',
+        tierId: 'creator_pro',
+        status: 'canceled',
+      });
+      expect(profileRow.is_verified).toBe(true);
+      expect(profileRow.verification_source).toBe('application');
+
+      // 3. Subscription source stays active if another qualifying sub remains
+      profileRow = {
+        id: 'u-sub',
+        status: 'active',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'subscription',
+      };
+      activeCommSubs = [{ tier_id: 'creator_plus', status: 'active' }];
+      await syncSubscriberBlueStar(mockSupabase as any, {
+        userId: 'u-sub',
+        tierId: 'user_premium',
+        status: 'canceled',
+      });
+      expect(profileRow.is_verified).toBe(true);
+
+      // 4. Subscription source revokes cleanly once NO qualifying active sub remains
+      activeCommSubs = [];
+      await syncSubscriberBlueStar(mockSupabase as any, {
+        userId: 'u-sub',
+        tierId: 'creator_plus',
+        status: 'expired',
+      });
+      expect(profileRow.is_verified).toBe(false);
+      expect(profileRow.verification_source).toBe('none');
+      expect(updates.some((u) => u.table === 'creator_accounts' && u.payload.is_verified === false)).toBe(true);
+    });
+
+    it('fails safely on minimal Sub-Project 3 mockSupabase objects without throwing', async () => {
+      const { syncSubscriberBlueStar } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+
+      const minimalMock = {
+        from: () => ({ insert: async () => ({ error: null }) }),
+      };
+
+      await expect(
+        syncSubscriberBlueStar(minimalMock as any, {
+          userId: 'u-1',
+          tierId: 'creator_pro',
+          status: 'active',
+        })
+      ).resolves.not.toThrow();
+
+      await expect(
+        syncSubscriberBlueStar(undefined as any, {
+          userId: 'u-1',
+          tierId: 'creator_pro',
+          status: 'canceled',
+        })
+      ).resolves.not.toThrow();
+    });
+  });
+
+  describe('4. Payment & Subscription Sync Wiring', () => {
+    it('syncs Blue Star on activatePlatformSubscription, DELETE /api/payments/subscriptions, and business_free downgrade', async () => {
+      const profileUpdates: any[] = [];
+      const bizUpdates: any[] = [];
+
+      let activeCommSubs: any[] = [];
+      let activeBizSubs: any[] = [];
+      let profileState = {
+        id: 'user-sync-1',
+        status: 'active',
+        is_verified: false,
+        is_official: false,
+        verification_source: 'none',
+      };
+      let bizState = {
+        id: 'biz-sync-1',
+        owner_id: 'user-sync-1',
+        is_verified: false,
+        verification_source: 'none',
+      };
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'monetization_tier_configs') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'seller_pro',
+                      account_category: 'merchant',
+                      price_minor_monthly: 0,
+                      currency: 'USD',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'businesses') {
+            return {
+              select: () => ({
+                eq: (col: string, val: string) => {
+                  if (col === 'slug' || col === 'id') {
+                    return {
+                      maybeSingle: async () => ({ data: bizState, error: null }),
+                    };
+                  }
+                  return {
+                    eq: () => ({
+                      maybeSingle: async () => ({ data: bizState, error: null }),
+                    }),
+                    order: () => ({
+                      limit: () => ({
+                        maybeSingle: async () => ({ data: { id: val === 'user-sync-1' ? 'biz-sync-1' : val }, error: null }),
+                      }),
+                    }),
+                  };
+                },
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  bizUpdates.push(payload);
+                  bizState = { ...bizState, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileState, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  profileUpdates.push(payload);
+                  profileState = { ...profileState, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'commercial_subscriptions') {
+            return {
+              upsert: async () => ({ error: null }),
+              select: () => ({
+                eq: () => ({
+                  eq: (col2: string, val2: string) => {
+                    if (col2 === 'subscriber_id') {
+                      return {
+                        maybeSingle: async () => ({
+                          data: {
+                            id: 'comm-1',
+                            subscriber_id: val2,
+                            tier_id: 'seller_pro',
+                            target_type: 'business',
+                            target_id: 'biz-sync-1',
+                            payment_provider: 'paypal',
+                          },
+                          error: null,
+                        }),
+                      };
+                    }
+                    return Promise.resolve({ data: activeCommSubs, error: null });
+                  },
+                  in: () => ({
+                    in: async () => ({ data: [], error: null }),
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'business_subscriptions') {
+            return {
+              upsert: async () => ({ error: null }),
+              select: () => ({
+                eq: () => ({
+                  eq: async () => ({ data: activeBizSubs, error: null }),
+                }),
+              }),
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          return {
+            insert: async () => ({ error: null }),
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+          };
+        },
+      };
+
+      const { activatePlatformSubscription } = await import(
+        '../../apps/web/src/lib/payments/subscription-sync'
+      );
+      const actRes = await activatePlatformSubscription(mockSupabase as any, {
+        tierId: 'seller_pro',
+        userId: 'user-sync-1',
+        providerSubscriptionId: 'I-ACT-BLUE-1',
+        skipLedger: true,
+      });
+      expect(actRes.activated).toBe(true);
+      expect(profileState.is_verified).toBe(true);
+      expect(profileState.verification_source).toBe('subscription');
+      expect(bizState.is_verified).toBe(true);
+      expect(bizState.verification_source).toBe('subscription');
+
+      // Downgrade business to business_free -> revokes business subscription Blue Star cleanly
+      activeBizSubs = [];
+      activeCommSubs = [];
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({ id: 'user-sync-1', username: 'owner', displayName: 'Owner', email: 'o@t.com' }),
+        createSupabaseServerClient: async () => mockSupabase,
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+      const { upgradeSellerPlanAction } = await import('../../apps/web/src/lib/business/actions');
+      const downRes = await upgradeSellerPlanAction('biz-slug', 'business_free');
+      expect(downRes.success).toBe(true);
+      expect(bizState.is_verified).toBe(false);
+      expect(bizState.verification_source).toBe('none');
+      expect(bizUpdates.length).toBeGreaterThanOrEqual(2);
+      expect(profileUpdates.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('executes PayPal webhook RE-ACTIVATED & CANCELLED and DELETE /api/payments/subscriptions Blue Star sync end-to-end', async () => {
+      process.env.PAYPAL_CLIENT_ID = 'pp_id';
+      process.env.PAYPAL_CLIENT_SECRET = 'pp_sec';
+      process.env.PAYPAL_WEBHOOK_ID = 'WH_ID_BS';
+
+      let profileState: any = {
+        id: 'u-hook-1',
+        status: 'active',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'subscription',
+      };
+      let activeCommSubs: any[] = [];
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'payment_webhooks') {
+            return {
+              insert: async () => ({ error: null }),
+              update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+            };
+          }
+          if (table === 'commercial_subscriptions') {
+            return {
+              select: () => ({
+                eq: (col1: string, _val1: string) => {
+                  if (col1 === 'subscriber_id') {
+                    return {
+                      eq: async () => ({ data: activeCommSubs, error: null }),
+                    };
+                  }
+                  return {
+                    eq: () => ({
+                      maybeSingle: async () => ({
+                        data: {
+                          id: 'comm-del-1',
+                          subscriber_id: 'u-hook-1',
+                          tier_id: 'creator_plus',
+                          target_type: 'creator',
+                          target_id: 'u-hook-1',
+                          payment_provider: 'paypal',
+                        },
+                        error: null,
+                      }),
+                    }),
+                    maybeSingle: async () => ({
+                      data: {
+                        subscriber_id: 'u-hook-1',
+                        tier_id: 'creator_plus',
+                        target_type: 'creator',
+                        target_id: 'u-hook-1',
+                      },
+                      error: null,
+                    }),
+                  };
+                },
+              }),
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'subscriptions') {
+            return {
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileState, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  profileState = { ...profileState, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          return {
+            insert: async () => ({ error: null }),
+          };
+        },
+      };
+
+      vi.doMock('next/server', () => ({
+        NextRequest: Request,
+        NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) },
+      }));
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-hook-1',
+          username: 'hook_user',
+          displayName: 'Hook User',
+          email: 'hook@tukubi.com',
+        }),
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+
+      // 1. DELETE /api/payments/subscriptions revokes subscription Blue Star when no active sub remains
+      const { DELETE } = await import('../../apps/web/src/app/api/payments/subscriptions/route');
+      const delRes = await DELETE(
+        new Request('http://localhost/api/payments/subscriptions', {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ subscriptionId: 'comm-del-1' }),
+        }) as never
+      );
+      expect(delRes.status).toBe(200);
+      expect(profileState.is_verified).toBe(false);
+      expect(profileState.verification_source).toBe('none');
+
+      // 2. Webhook BILLING.SUBSCRIPTION.RE-ACTIVATED restores subscription Blue Star
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ verification_status: 'SUCCESS' }),
+        } as Response)
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'tok' }) } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ verification_status: 'SUCCESS' }),
+        } as Response);
+
+      const { POST } = await import('../../apps/web/src/app/api/payments/webhooks/[provider]/route');
+      const makeWebhookReq = (id: string, eventType: string) =>
+        new Request('http://localhost/api/payments/webhooks/paypal', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'paypal-auth-algo': 'SHA256withRSA',
+            'paypal-cert-url': 'https://api.sandbox.paypal.com/cert.pem',
+            'paypal-transmission-id': `trans_${id}`,
+            'paypal-transmission-sig': 'valid_sig',
+            'paypal-transmission-time': '2026-11-29T20:00:00Z',
+          },
+          body: JSON.stringify({
+            id,
+            event_type: eventType,
+            resource: { id: 'I-SUB-REACT-1' },
+          }),
+        });
+
+      const reactRes = await POST(makeWebhookReq('WH-REACT-1', 'BILLING.SUBSCRIPTION.RE-ACTIVATED') as never, {
+        params: Promise.resolve({ provider: 'paypal' }),
+      });
+      expect(reactRes.status).toBe(200);
+      expect(profileState.is_verified).toBe(true);
+      expect(profileState.verification_source).toBe('subscription');
+
+      // 3. Webhook BILLING.SUBSCRIPTION.CANCELLED revokes subscription Blue Star
+      const cancelRes = await POST(makeWebhookReq('WH-CANC-1', 'BILLING.SUBSCRIPTION.CANCELLED') as never, {
+        params: Promise.resolve({ provider: 'paypal' }),
+      });
+      expect(cancelRes.status).toBe(200);
+      expect(profileState.is_verified).toBe(false);
+      expect(profileState.verification_source).toBe('none');
+    });
+  });
+
+  describe('5. Anti-Impersonation Handle & Display Name Change Protection', () => {
+    it('revokes is_verified and opens handle_change_rereview on verified non-official username change via updateProfileBasicAction', async () => {
+      let profileRow: any = {
+        id: 'u-verified-1',
+        username: 'carib_star',
+        display_name: 'Carib Star',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'application',
+        verification_category: 'creator',
+      };
+      const insertedRequests: any[] = [];
+      const creatorUpdates: any[] = [];
+
+      const mockClient = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                ilike: () => ({
+                  neq: () => ({
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  }),
+                }),
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  profileRow = { ...profileRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: (payload: any) => ({
+                eq: async () => {
+                  creatorUpdates.push(payload);
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'verification_requests') {
+            return {
+              insert: async (payload: any) => {
+                insertedRequests.push(payload);
+                return { error: null };
+              },
+            };
+          }
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+          };
+        },
+        auth: {
+          updateUser: async () => ({ error: null }),
+        },
+      };
+
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-verified-1',
+          email: 'star@tukubi.com',
+          username: 'carib_star',
+          displayName: 'Carib Star',
+          isVerified: true,
+          isOfficial: false,
+        }),
+        createSupabaseServerClient: async () => mockClient,
+        createServiceSupabaseClient: async () => mockClient,
+      }));
+
+      const { updateProfileBasicAction } = await import('../../apps/web/src/lib/profile/profile-actions');
+      const formData = new FormData();
+      formData.set('displayName', 'Carib Star');
+      formData.set('username', 'new_impersonator_handle');
+      formData.set('bio', 'Updated bio');
+
+      const res = await updateProfileBasicAction({ success: false }, formData);
+
+      expect(res.success).toBe(true);
+      expect(res.message).toMatch(/re-review|paused/i);
+      expect(profileRow.is_verified).toBe(false);
+      expect(profileRow.verification_source).toBe('none');
+      expect(creatorUpdates.some((u) => u.is_verified === false)).toBe(true);
+      expect(insertedRequests).toHaveLength(1);
+      expect(insertedRequests[0]).toMatchObject({
+        requester_id: 'u-verified-1',
+        target_type: 'profile',
+        target_id: 'u-verified-1',
+        status: 'pending',
+        trigger_reason: 'handle_change_rereview',
+      });
+    });
+
+    it('revokes is_verified and opens display_name_rereview on verified non-official display name change via updateAccountAction, while preserving Official accounts & handling duplicate 23505', async () => {
+      let profileRow: any = {
+        id: 'u-verified-2',
+        username: 'island_voice',
+        display_name: 'Island Voice',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'subscription',
+        verification_category: 'member',
+      };
+      const insertedRequests: any[] = [];
+      let simulateDuplicate = false;
+
+      const mockClient = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: profileRow, error: null }),
+                }),
+              }),
+              update: (payload: any) => ({
+                eq: async () => {
+                  profileRow = { ...profileRow, ...payload };
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'creator_accounts') {
+            return {
+              update: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'verification_requests') {
+            return {
+              insert: async (payload: any) => {
+                if (simulateDuplicate) {
+                  return { error: { code: '23505', message: 'duplicate pending request' } };
+                }
+                insertedRequests.push(payload);
+                return { error: null };
+              },
+              update: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: async () => ({ error: null }),
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+          };
+        },
+        auth: {
+          updateUser: async () => ({ error: null }),
+        },
+      };
+
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-verified-2',
+          email: 'voice@tukubi.com',
+          username: 'island_voice',
+          displayName: 'Island Voice',
+          isVerified: true,
+          isOfficial: false,
+        }),
+        createSupabaseServerClient: async () => mockClient,
+        createServiceSupabaseClient: async () => mockClient,
+      }));
+
+      const { updateAccountAction } = await import('../../apps/web/src/lib/settings/settings-actions');
+      const formData = new FormData();
+      formData.set('displayName', 'Someone Famous');
+
+      const res = await updateAccountAction({ success: false }, formData);
+      expect(res.success).toBe(true);
+      expect(res.message).toMatch(/re-review|paused/i);
+      expect(profileRow.is_verified).toBe(false);
+      expect(insertedRequests[0]?.trigger_reason).toBe('display_name_rereview');
+
+      // Official accounts MUST NOT be revoked
+      const { handleIdentityChangeVerificationCheck } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+      profileRow = {
+        id: 'u-official',
+        username: 'tukubi',
+        display_name: 'TUKUBI',
+        is_verified: true,
+        is_official: true,
+        verification_source: 'official',
+      };
+      const officialCheck = await handleIdentityChangeVerificationCheck(mockClient as any, {
+        userId: 'u-official',
+        previousDisplayName: 'TUKUBI',
+        nextDisplayName: 'TUKUBI Caribbean',
+      });
+      expect(officialCheck.rereviewTriggered).toBe(false);
+      expect(profileRow.is_verified).toBe(true);
+
+      // Duplicate pending constraint (23505) handled gracefully without throwing
+      profileRow = {
+        id: 'u-verified-3',
+        username: 'creator_x',
+        display_name: 'Creator X',
+        is_verified: true,
+        is_official: false,
+        verification_source: 'application',
+      };
+      simulateDuplicate = true;
+      const dupCheck = await handleIdentityChangeVerificationCheck(mockClient as any, {
+        userId: 'u-verified-3',
+        previousUsername: 'creator_x',
+        nextUsername: 'creator_y',
+      });
+      expect(dupCheck.rereviewTriggered).toBe(true);
+      expect(profileRow.is_verified).toBe(false);
+    });
+  });
+});

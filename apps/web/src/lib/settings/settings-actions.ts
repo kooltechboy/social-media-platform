@@ -2,8 +2,21 @@
 
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
-import { createSupabaseServerClient, getCurrentUser } from '../supabase/server';
+import {
+  createServiceSupabaseClient,
+  createSupabaseServerClient,
+  getCurrentUser,
+} from '../supabase/server';
 import type { ActionResponse } from '../profile/profile-actions';
+import { handleIdentityChangeVerificationCheck } from '../verification/blue-star-service';
+
+function safeRevalidatePath(path: string, type?: 'layout' | 'page') {
+  try {
+    revalidatePath(path, type);
+  } catch {
+    // Graceful no-op outside Next.js request store
+  }
+}
 
 /**
  * 1. Update Account Details (Display name, phone)
@@ -28,6 +41,21 @@ export async function updateAccountAction(
     return { success: false, error: 'Display name cannot exceed 100 characters.' };
   }
 
+  const serviceSupabase = await createServiceSupabaseClient();
+  let previousDisplayName = user.displayName;
+  if (serviceSupabase) {
+    try {
+      const { data: prevProfile } = await serviceSupabase
+        .from('profiles')
+        .select('display_name')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
+    } catch {
+      // Fallback to session displayName
+    }
+  }
+
   const { error } = await supabase
     .from('profiles')
     .update({
@@ -41,14 +69,27 @@ export async function updateAccountAction(
     return { success: false, error: error.message };
   }
 
+  const verificationCheck = serviceSupabase
+    ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
+        userId: user.id,
+        previousDisplayName,
+        nextDisplayName: displayName,
+      })
+    : { rereviewTriggered: false };
+
   // Update auth metadata
   await supabase.auth.updateUser({
     data: { display_name: displayName },
   });
 
-  revalidatePath('/settings');
-  revalidatePath('/profile');
-  return { success: true, message: 'Account details updated successfully.' };
+  safeRevalidatePath('/settings');
+  safeRevalidatePath('/profile');
+  return {
+    success: true,
+    message: verificationCheck.rereviewTriggered
+      ? 'Account details updated. Your Blue Star verification has been paused for an automatic identity re-review.'
+      : 'Account details updated successfully.',
+  };
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   resolveCreatorTierCode,
   resolveOwnedBusinessId,
 } from '@/lib/payments/subscription-sync';
+import { syncSubscriberBlueStar } from '@/lib/verification/blue-star-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -248,15 +249,87 @@ export async function POST(
               idempotencyKey: `sub_act_${subId}`,
             });
           } else if (subId) {
+            const nowIso = new Date().toISOString();
+            const { data: commSub } = await supabase
+              .from('commercial_subscriptions')
+              .select('subscriber_id, tier_id, target_type, target_id')
+              .eq('provider_subscription_id', subId)
+              .maybeSingle();
+
             await supabase
               .from('commercial_subscriptions')
-              .update({ status: 'active', updated_at: new Date().toISOString() })
+              .update({ status: 'active', updated_at: nowIso })
               .eq('provider_subscription_id', subId);
 
             await supabase
               .from('subscriptions')
               .update({ status: 'active' })
               .eq('paypal_subscription_id', subId);
+
+            if (commSub?.subscriber_id) {
+              const bizId =
+                commSub.target_type === 'business'
+                  ? commSub.target_id
+                  : BUSINESS_SYNCED_TIERS.has(commSub.tier_id)
+                    ? await resolveOwnedBusinessId(supabase, commSub.subscriber_id)
+                    : null;
+              if (bizId && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
+                await supabase
+                  .from('business_subscriptions')
+                  .update({ status: 'active', updated_at: nowIso })
+                  .eq('business_id', bizId);
+              }
+              await syncSubscriberBlueStar(supabase, {
+                userId: commSub.subscriber_id,
+                businessId: bizId,
+                tierId: commSub.tier_id,
+                status: 'active',
+              });
+            }
+          }
+          break;
+        }
+
+        case 'BILLING.SUBSCRIPTION.RE-ACTIVATED': {
+          const subId = resource.id;
+          const nowIso = new Date().toISOString();
+          if (subId) {
+            const { data: commSub } = await supabase
+              .from('commercial_subscriptions')
+              .select('subscriber_id, tier_id, target_type, target_id')
+              .eq('provider_subscription_id', subId)
+              .maybeSingle();
+
+            await supabase
+              .from('commercial_subscriptions')
+              .update({ status: 'active', cancel_at_period_end: false, updated_at: nowIso })
+              .eq('provider_subscription_id', subId);
+
+            await supabase
+              .from('subscriptions')
+              .update({ status: 'active' })
+              .eq('paypal_subscription_id', subId);
+
+            if (commSub?.subscriber_id) {
+              const bizId =
+                commSub.target_type === 'business'
+                  ? commSub.target_id
+                  : BUSINESS_SYNCED_TIERS.has(commSub.tier_id)
+                    ? await resolveOwnedBusinessId(supabase, commSub.subscriber_id)
+                    : null;
+              if (bizId && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
+                await supabase
+                  .from('business_subscriptions')
+                  .update({ status: 'active', cancel_at_period_end: false, updated_at: nowIso })
+                  .eq('business_id', bizId);
+              }
+              await syncSubscriberBlueStar(supabase, {
+                userId: commSub.subscriber_id,
+                businessId: bizId,
+                tierId: commSub.tier_id,
+                status: 'active',
+              });
+            }
           }
           break;
         }
@@ -499,17 +572,29 @@ export async function POST(
               .update({ status: isExpired ? 'expired' : 'cancelled' })
               .eq('paypal_subscription_id', subId);
 
+            let resolvedBizId: string | null =
+              commSub?.target_type === 'business' ? commSub.target_id : null;
             if (commSub && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
               const bizId =
                 commSub.target_type === 'business'
                   ? commSub.target_id
                   : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
+              resolvedBizId = bizId;
               if (bizId) {
                 await supabase
                   .from('business_subscriptions')
                   .update({ status: 'cancelled', updated_at: nowIso })
                   .eq('business_id', bizId);
               }
+            }
+
+            if (commSub?.subscriber_id) {
+              await syncSubscriberBlueStar(supabase, {
+                userId: commSub.subscriber_id,
+                businessId: resolvedBizId,
+                tierId: commSub.tier_id,
+                status: isExpired ? 'expired' : 'canceled',
+              });
             }
           }
           break;
@@ -535,17 +620,29 @@ export async function POST(
               .update({ status: 'grace' })
               .eq('paypal_subscription_id', subId);
 
+            let resolvedBizId: string | null =
+              commSub?.target_type === 'business' ? commSub.target_id : null;
             if (commSub && BUSINESS_SYNCED_TIERS.has(commSub.tier_id)) {
               const bizId =
                 commSub.target_type === 'business'
                   ? commSub.target_id
                   : await resolveOwnedBusinessId(supabase, commSub.subscriber_id);
+              resolvedBizId = bizId;
               if (bizId) {
                 await supabase
                   .from('business_subscriptions')
                   .update({ status: 'past_due', updated_at: nowIso })
                   .eq('business_id', bizId);
               }
+            }
+
+            if (commSub?.subscriber_id) {
+              await syncSubscriberBlueStar(supabase, {
+                userId: commSub.subscriber_id,
+                businessId: resolvedBizId,
+                tierId: commSub.tier_id,
+                status: 'past_due',
+              });
             }
           }
           break;

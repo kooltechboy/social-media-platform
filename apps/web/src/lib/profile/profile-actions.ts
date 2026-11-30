@@ -7,6 +7,7 @@ import {
   getCurrentUser,
 } from '../supabase/server';
 import { scanAndPromoteQuarantinedMedia } from '../media/quarantine-scan-service';
+import { handleIdentityChangeVerificationCheck } from '../verification/blue-star-service';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -175,6 +176,23 @@ export async function updateProfileBasicAction(
     return { success: false, error: 'Please enter a valid website URL.' };
   }
 
+  const serviceSupabase = await createServiceSupabaseClient();
+  let previousUsername = user.username;
+  let previousDisplayName = user.displayName;
+  if (serviceSupabase) {
+    try {
+      const { data: prevProfile } = await serviceSupabase
+        .from('profiles')
+        .select('username, display_name')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (prevProfile?.username) previousUsername = prevProfile.username;
+      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
+    } catch {
+      // Fallback to session values
+    }
+  }
+
   const { error } = await supabase
     .from('profiles')
     .update({
@@ -191,12 +209,27 @@ export async function updateProfileBasicAction(
     return { success: false, error: error.message };
   }
 
-  revalidatePath('/profile');
-  revalidatePath(`/profile/${username}`);
-  revalidatePath(`/profile/${user.username}`);
-  revalidatePath('/settings');
+  const verificationCheck = serviceSupabase
+    ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
+        userId: user.id,
+        previousUsername,
+        nextUsername: username,
+        previousDisplayName,
+        nextDisplayName: displayName,
+      })
+    : { rereviewTriggered: false };
 
-  return { success: true, message: 'Profile information updated successfully.' };
+  safeRevalidatePath('/profile');
+  safeRevalidatePath(`/profile/${username}`);
+  safeRevalidatePath(`/profile/${user.username}`);
+  safeRevalidatePath('/settings');
+
+  return {
+    success: true,
+    message: verificationCheck.rereviewTriggered
+      ? 'Profile information updated. Your Blue Star verification has been paused for an automatic identity re-review.'
+      : 'Profile information updated successfully.',
+  };
 }
 
 /**
@@ -779,6 +812,23 @@ export async function updateFullProfileAction(
     updateFields.banner_url = payload.coverUrl;
   }
 
+  const serviceSupabase = await createServiceSupabaseClient();
+  let previousUsername = user.username;
+  let previousDisplayName = user.displayName;
+  if (serviceSupabase) {
+    try {
+      const { data: prevProfile } = await serviceSupabase
+        .from('profiles')
+        .select('username, display_name')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (prevProfile?.username) previousUsername = prevProfile.username;
+      if (prevProfile?.display_name) previousDisplayName = prevProfile.display_name;
+    } catch {
+      // Fallback to session values
+    }
+  }
+
   const { error } = await supabase
     .from('profiles')
     .update(updateFields)
@@ -788,6 +838,16 @@ export async function updateFullProfileAction(
     return { success: false, error: error.message };
   }
 
+  const verificationCheck = serviceSupabase
+    ? await handleIdentityChangeVerificationCheck(serviceSupabase, {
+        userId: user.id,
+        previousUsername,
+        nextUsername: username,
+        previousDisplayName,
+        nextDisplayName: displayName,
+      })
+    : { rereviewTriggered: false };
+
   // Also sync avatar if updated
   if (payload.avatarUrl) {
     await supabase.auth.updateUser({
@@ -795,17 +855,19 @@ export async function updateFullProfileAction(
     });
   }
 
-  revalidatePath('/profile');
-  revalidatePath(`/profile/${username}`);
-  revalidatePath(`/profile/${user.username}`);
-  revalidatePath('/settings');
+  safeRevalidatePath('/profile');
+  safeRevalidatePath(`/profile/${username}`);
+  safeRevalidatePath(`/profile/${user.username}`);
+  safeRevalidatePath('/settings');
 
   const { track } = await import('../monitoring/analytics');
   track('profile_completed', { accountType: requestedAccountType }, user.id);
 
   return {
     success: true,
-    message: 'Profile updated successfully!',
+    message: verificationCheck.rereviewTriggered
+      ? 'Profile updated. Your Blue Star verification has been paused for an automatic identity re-review.'
+      : 'Profile updated successfully!',
     data: { username },
   };
 }

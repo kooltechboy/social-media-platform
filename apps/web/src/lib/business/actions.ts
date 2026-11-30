@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { PayPalAdapter, SELLER_PLANS } from '@caribbean/payments';
+import { syncSubscriberBlueStar } from '../verification/blue-star-service';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -72,7 +73,7 @@ export async function createBusinessPageAction(
       contact_email: contactEmail,
       avatar_url: avatarUrl,
       cover_image_url: coverImageUrl,
-      is_verified: true,
+      is_verified: false,
       is_archived: false,
     })
     .select('id, slug')
@@ -473,6 +474,13 @@ export async function upgradeSellerPlanAction(
   if (error) {
     return { success: false, error: error.message };
   }
+
+  await syncSubscriberBlueStar(serviceSupabase, {
+    userId: user.id,
+    businessId: business.id,
+    tierId: planId,
+    status: planId === 'business_free' ? 'canceled' : 'active',
+  });
 
   safeRevalidatePath(`/pages/${businessSlug}`);
   safeRevalidatePath('/pages');

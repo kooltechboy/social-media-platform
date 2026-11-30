@@ -33,7 +33,8 @@ export type Table =
   | 'help_categories' | 'help_articles' | 'help_faqs' | 'help_article_feedback' | 'help_search_queries' | 'help_tutorial_steps'
   | 'page_categories' | 'page_roles' | 'page_followers' | 'hidden_posts' | 'url_metadata_cache'
   | 'podcast_collaborators' | 'podcast_timed_links' | 'podcast_transcripts' | 'podcast_distribution_destinations' | 'podcast_feed_tokens' | 'podcast_comments' | 'podcast_sponsor_campaigns'
-  | 'relief_campaigns' | 'relief_donations' | 'post_external_media';
+  | 'relief_campaigns' | 'relief_donations' | 'post_external_media'
+  | 'verification_requests';
 
 export type Visibility = 'public' | 'followers' | 'friends' | 'private';
 
