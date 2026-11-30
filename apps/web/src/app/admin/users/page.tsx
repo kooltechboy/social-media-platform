@@ -5,6 +5,7 @@ import { Users, Search } from 'lucide-react';
 import { createServiceSupabaseClient, getAuthorizedUser } from '../../../lib/supabase/server';
 import AccessDenied from '../../../components/access-denied';
 import BlueStarBadge from '../../../components/blue-star-badge';
+import OfficialBadge from '../../../components/official/official-badge';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ interface Profile {
   username: string;
   display_name: string;
   is_verified: boolean;
+  is_official?: boolean;
   created_at: string;
 }
 
@@ -53,7 +55,7 @@ export default async function WebAdminUsersPage({
 
   let dbQuery = supabase
     .from('profiles')
-    .select('id, username, display_name, is_verified, created_at', { count: 'exact' })
+    .select('id, username, display_name, is_verified, is_official, created_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
 
@@ -124,7 +126,9 @@ export default async function WebAdminUsersPage({
                   <td className="p-3 font-semibold text-brand-sandstone">{p.display_name}</td>
                   <td className="p-3 text-brand-sandstone/60">@{p.username}</td>
                   <td className="p-3">
-                    {p.is_verified ? (
+                    {p.is_official ? (
+                      <OfficialBadge size="xs" showLabel label="Official" />
+                    ) : p.is_verified ? (
                       <BlueStarBadge size="xs" showLabel label="Verified" />
                     ) : (
                       <span className="text-slate-600">—</span>

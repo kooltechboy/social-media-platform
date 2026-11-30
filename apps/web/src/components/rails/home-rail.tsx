@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import UserAvatar from '../user-avatar';
 import BlueStarBadge from '../blue-star-badge';
+import OfficialBadge from '../official/official-badge';
 import FollowButton from '../follow-button';
 
 export interface HomeRailProps {
@@ -27,6 +28,7 @@ export interface HomeRailProps {
     username: string;
     avatar_url?: string | null;
     is_verified?: boolean;
+    is_official?: boolean;
     origin_country_iso?: string | null;
     is_following?: boolean;
   }>;
@@ -169,7 +171,11 @@ export default function HomeRail({
                   <div className="min-w-0">
                     <p className="text-[13.5px] font-semibold text-white truncate flex items-center gap-1 group-hover:underline decoration-white/30 underline-offset-2">
                       <span className="truncate">{person.display_name}</span>
-                      {person.is_verified && <BlueStarBadge size="xs" />}
+                      {person.is_official ? (
+                        <OfficialBadge size="xs" showLabel={false} />
+                      ) : person.is_verified ? (
+                        <BlueStarBadge size="xs" />
+                      ) : null}
                     </p>
                     <p className="text-[11.5px] text-brand-mist truncate">
                       @{person.username}

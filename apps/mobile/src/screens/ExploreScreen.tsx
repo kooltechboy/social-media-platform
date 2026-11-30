@@ -53,6 +53,7 @@ interface ProfileResult {
   island?: string;
   headline?: string;
   is_verified?: boolean;
+  is_official?: boolean;
 }
 
 interface PostResult {
@@ -69,12 +70,14 @@ interface PostResult {
     full_name?: string;
     avatar_url?: string;
     is_verified?: boolean;
+    is_official?: boolean;
   } | Array<{
     id?: string;
     username?: string;
     full_name?: string;
     avatar_url?: string;
     is_verified?: boolean;
+    is_official?: boolean;
   }> | null;
 }
 
@@ -148,7 +151,7 @@ export function ExploreScreen({ navigation }: any) {
 
       let profilesQuery = supabase
         .from('profiles')
-        .select('id, username, full_name, avatar_url, country, island, headline, is_verified')
+        .select('id, username, full_name, avatar_url, country, island, headline, is_verified, is_official')
         .limit(10);
       if (selectedCountry) {
         profilesQuery = profilesQuery.or(
@@ -175,7 +178,8 @@ export function ExploreScreen({ navigation }: any) {
             username,
             full_name,
             avatar_url,
-            is_verified
+            is_verified,
+            is_official
           )
         `)
         .eq('is_hidden', false)
@@ -268,7 +272,7 @@ export function ExploreScreen({ navigation }: any) {
       if (targetTab === 'all' || targetTab === 'people') {
         const { data: profData } = await supabase
           .from('profiles')
-          .select('id, username, full_name, avatar_url, country, island, headline, is_verified')
+          .select('id, username, full_name, avatar_url, country, island, headline, is_verified, is_official')
           .or(`username.ilike.%${q}%,full_name.ilike.%${q}%`)
           .limit(15);
         if (profData) {
@@ -292,7 +296,8 @@ export function ExploreScreen({ navigation }: any) {
               username,
               full_name,
               avatar_url,
-              is_verified
+              is_verified,
+              is_official
             )
           `)
           .eq('is_hidden', false)
@@ -569,8 +574,8 @@ export function ExploreScreen({ navigation }: any) {
                         <Text style={styles.creatorName} numberOfLines={1}>
                           {p.full_name || p.username}
                         </Text>
-                        {p.is_verified && (
-                          <BlueStarBadge size={13} />
+                        {(p.is_verified || p.is_official) && (
+                          <BlueStarBadge isOfficial={Boolean(p.is_official)} size={13} />
                         )}
                       </View>
                       <Text style={styles.creatorHandle} numberOfLines={1}>
@@ -723,8 +728,8 @@ export function ExploreScreen({ navigation }: any) {
                             <Text style={styles.postAuthorName} numberOfLines={1}>
                               {authorName}
                             </Text>
-                            {author?.is_verified && (
-                              <BlueStarBadge size={14} />
+                            {(author?.is_verified || author?.is_official) && (
+                              <BlueStarBadge isOfficial={Boolean(author?.is_official)} size={14} />
                             )}
                           </View>
                           <Text style={styles.postAuthorHandle} numberOfLines={1}>

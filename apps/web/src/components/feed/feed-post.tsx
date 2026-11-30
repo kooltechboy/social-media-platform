@@ -11,7 +11,6 @@ import {
   Sparkles,
   Send,
   Loader2,
-  MapPin,
   Globe,
   MoreHorizontal,
   Trash2,
@@ -815,7 +814,7 @@ export default function FeedPost({
                 >
                   {post.sharedPost.author}
                 </Link>
-                {post.sharedPost.isOfficial ? (
+                {post.sharedPost.isOfficial || post.sharedPost.publisherType === 'official' ? (
                   <OfficialBadge size="xs" showLabel={false} />
                 ) : post.sharedPost.publisherType === 'page' ? (
                   <>

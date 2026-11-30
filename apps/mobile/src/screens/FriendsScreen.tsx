@@ -111,7 +111,7 @@ export function FriendsScreen({ navigation }: any) {
         const requesterIds = inData.map((r) => r.requester_id);
         const { data: reqProfs } = await supabase
           .from('profiles')
-          .select('id, display_name, username, avatar_url, bio, country, is_verified')
+          .select('id, display_name, username, avatar_url, bio, country, is_verified, is_official')
           .in('id', requesterIds);
 
         const reqMap = new Map((reqProfs || []).map((p) => [p.id, p]));
@@ -126,6 +126,7 @@ export function FriendsScreen({ navigation }: any) {
             bio: p?.bio,
             country: p?.country,
             is_verified: !!p?.is_verified,
+            is_official: !!p?.is_official,
             created_at: r.created_at,
           };
         });
@@ -146,7 +147,7 @@ export function FriendsScreen({ navigation }: any) {
         const targetIds = outData.map((r) => r.addressee_id);
         const { data: outProfs } = await supabase
           .from('profiles')
-          .select('id, display_name, username, avatar_url, bio, country, is_verified')
+          .select('id, display_name, username, avatar_url, bio, country, is_verified, is_official')
           .in('id', targetIds);
 
         const outMap = new Map((outProfs || []).map((p) => [p.id, p]));
@@ -161,6 +162,7 @@ export function FriendsScreen({ navigation }: any) {
             bio: p?.bio,
             country: p?.country,
             is_verified: !!p?.is_verified,
+            is_official: !!p?.is_official,
             created_at: r.created_at,
           };
         });

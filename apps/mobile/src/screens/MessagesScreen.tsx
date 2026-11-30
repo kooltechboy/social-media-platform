@@ -59,6 +59,7 @@ interface SearchProfileItem {
   avatar_url?: string | null;
   country?: string | null;
   is_verified?: boolean;
+  is_official?: boolean;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -466,7 +467,7 @@ export function MessagesScreen({ route }: any) {
       const sanitized = query.replace(/^@/, '').trim();
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, display_name, username, avatar_url, country, is_verified')
+        .select('id, display_name, username, avatar_url, country, is_verified, is_official')
         .or(`display_name.ilike.%${sanitized}%,username.ilike.%${sanitized}%`)
         .limit(15);
 
@@ -1059,8 +1060,8 @@ export function MessagesScreen({ route }: any) {
                       <View style={{ flex: 1 }}>
                         <View style={styles.userNameRow}>
                           <Text style={styles.userResultName}>{item.display_name || item.username}</Text>
-                          {item.is_verified && (
-                            <BlueStarBadge size={14} />
+                          {(item.is_verified || item.is_official) && (
+                            <BlueStarBadge isOfficial={Boolean(item.is_official)} size={14} />
                           )}
                         </View>
                         <Text style={styles.userResultHandle}>@{item.username}</Text>

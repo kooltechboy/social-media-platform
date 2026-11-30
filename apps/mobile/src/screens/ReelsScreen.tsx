@@ -57,6 +57,7 @@ interface ReelProfile {
   display_name: string | null;
   avatar_url?: string | null;
   is_verified?: boolean | null;
+  is_official?: boolean | null;
 }
 
 interface ReelSound {
@@ -238,7 +239,8 @@ export function ReelsScreen({ navigation, route }: any = {}) {
             username,
             display_name,
             avatar_url,
-            is_verified
+            is_verified,
+            is_official
           ),
           sounds:sound_id (
             id,
@@ -964,8 +966,8 @@ export function ReelsScreen({ navigation, route }: any = {}) {
                   <Text style={styles.creatorName} numberOfLines={1}>
                     {creatorHandleText || creatorName}
                   </Text>
-                  {creator?.is_verified ? (
-                    <BlueStarBadge size={14} />
+                  {(creator?.is_verified || creator?.is_official) ? (
+                    <BlueStarBadge isOfficial={Boolean(creator?.is_official)} size={14} />
                   ) : null}
                 </View>
                 {item.location_tag ? (

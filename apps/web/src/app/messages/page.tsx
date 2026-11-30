@@ -102,7 +102,7 @@ export default async function MessagesPage({
 
         const { data: profiles } = await supabase
           .from('profiles')
-          .select('id, display_name, username, avatar_url, is_verified, bio, updated_at')
+          .select('id, display_name, username, avatar_url, is_verified, is_official, bio, updated_at')
           .in('id', allowedFriendIds);
 
         return { data: profiles || [] };
@@ -310,6 +310,7 @@ export default async function MessagesPage({
     username: p.username || p.id.slice(0, 8),
     avatarUrl: p.avatar_url,
     isVerified: !!p.is_verified,
+    isOfficial: !!p.is_official,
     isOnline: false,
     bio: p.bio,
     isFriend: true,

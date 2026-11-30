@@ -132,7 +132,8 @@ export function FeedsScreen({ navigation }: any) {
             display_name,
             username,
             avatar_url,
-            is_verified
+            is_verified,
+            is_official
           )
         `)
         .eq('is_hidden', false)
@@ -216,6 +217,7 @@ export function FeedsScreen({ navigation }: any) {
             authorHandle: authorHandle || undefined,
             authorAvatar: profile?.avatar_url || null,
             isVerified: Boolean(profile?.is_verified),
+            isOfficial: Boolean(profile?.is_official),
             location: item.location_name || '',
             time: timeAgo(item.created_at),
             body: item.content || '',
@@ -646,8 +648,8 @@ export function FeedsScreen({ navigation }: any) {
                       <Text style={styles.authorName} numberOfLines={1}>
                         {post.author}
                       </Text>
-                      {post.isVerified && (
-                        <BlueStarBadge size={15} />
+                      {(post.isVerified || post.isOfficial) && (
+                        <BlueStarBadge isOfficial={Boolean(post.isOfficial)} size={15} />
                       )}
                     </View>
                     <Text style={styles.authorSubline} numberOfLines={1}>

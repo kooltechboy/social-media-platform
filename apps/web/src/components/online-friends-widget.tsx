@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { createSupabaseBrowserClient } from '../lib/supabase/browser';
 import UserAvatar from './user-avatar';
 import BlueStarBadge from './blue-star-badge';
+import OfficialBadge from './official/official-badge';
 import { followUserAction, unfollowUserAction } from '../lib/social/relationship-actions';
 
 interface FriendMember {
@@ -14,6 +15,7 @@ interface FriendMember {
   username: string;
   avatarUrl?: string | null;
   isVerified: boolean;
+  isOfficial?: boolean;
   isOnline: boolean;
   lastSeen?: string;
 }
@@ -80,7 +82,7 @@ export default function OnlineFriendsWidget({ initialUserId }: OnlineFriendsWidg
           if (friendIds.length > 0) {
             const { data: profilesRes } = await supabase
               .from('profiles')
-              .select('id, display_name, username, is_verified, avatar_url, updated_at')
+              .select('id, display_name, username, is_verified, is_official, avatar_url, updated_at')
               .in('id', friendIds);
 
             if (profilesRes) {
@@ -90,6 +92,7 @@ export default function OnlineFriendsWidget({ initialUserId }: OnlineFriendsWidg
                 username: p.username || p.id.slice(0, 8),
                 avatarUrl: p.avatar_url,
                 isVerified: !!p.is_verified,
+                isOfficial: !!p.is_official,
                 isOnline: false,
               }));
               setFriends(mapped);
@@ -327,9 +330,11 @@ export default function OnlineFriendsWidget({ initialUserId }: OnlineFriendsWidg
                     <p className="text-xs md:text-sm font-black text-white group-hover:text-brand-caribbeanSea transition-colors truncate">
                       {friend.name}
                     </p>
-                    {friend.isVerified && (
+                    {friend.isOfficial ? (
+                      <OfficialBadge size="xs" showLabel={false} />
+                    ) : friend.isVerified ? (
                       <BlueStarBadge size="xs" />
-                    )}
+                    ) : null}
                   </div>
                   <p className="text-[11px] md:text-xs font-semibold text-slate-300 truncate">
                     @{friend.username}

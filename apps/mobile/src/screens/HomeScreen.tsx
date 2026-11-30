@@ -203,7 +203,8 @@ export function HomeScreen({ navigation }: any) {
             display_name,
             username,
             avatar_url,
-            is_verified
+            is_verified,
+            is_official
           )
         `)
         .eq('post_status', 'published')
@@ -283,6 +284,7 @@ export function HomeScreen({ navigation }: any) {
             authorHandle: authorHandle || undefined,
             authorAvatar: p?.avatar_url || null,
             isVerified: Boolean(p?.is_verified),
+            isOfficial: Boolean(p?.is_official),
             location: item.location_name || '',
             time: timeAgo(item.created_at),
             body: item.content || '',
@@ -1018,8 +1020,8 @@ export function HomeScreen({ navigation }: any) {
                       <Text style={styles.authorName} numberOfLines={1}>
                         {post.author}
                       </Text>
-                      {post.isVerified && (
-                        <BlueStarBadge size={15} />
+                      {(post.isVerified || post.isOfficial) && (
+                        <BlueStarBadge isOfficial={Boolean(post.isOfficial)} size={15} />
                       )}
                     </View>
                     <Text style={styles.authorSubline} numberOfLines={1}>

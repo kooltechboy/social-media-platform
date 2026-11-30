@@ -16,6 +16,7 @@ export interface MobilePost {
   authorHandle?: string;
   authorAvatar?: string | null;
   isVerified?: boolean;
+  isOfficial?: boolean;
   location: string;
   time: string;
   body: string;

@@ -145,7 +145,7 @@ export async function executeDiscoveryQuery(
     let postQuery = supabase
       .from('posts')
       .select(
-        'id, content, media_urls, cultural_tags, likes_count, comments_count, shares_count, created_at, author_id, country_id, is_official, official_content_type, is_pinned, community_id, profiles:profiles!posts_author_id_fkey(id, display_name, username, avatar_url, is_verified, country, island, city)'
+        'id, content, media_urls, cultural_tags, likes_count, comments_count, shares_count, created_at, author_id, country_id, is_official, official_content_type, is_pinned, community_id, profiles:profiles!posts_author_id_fkey(id, display_name, username, avatar_url, is_verified, is_official, country, island, city)'
       )
       .eq('visibility', 'public')
       .order('created_at', { ascending: false })
@@ -182,7 +182,7 @@ export async function executeDiscoveryQuery(
     let profilesQuery = supabase
       .from('profiles')
       .select(
-        'id, display_name, username, avatar_url, bio, country, island, city, origin_country_id, is_verified, account_type'
+        'id, display_name, username, avatar_url, bio, country, island, city, origin_country_id, is_verified, is_official, account_type'
       )
       .eq('is_private', false)
       .neq('status', 'suspended')

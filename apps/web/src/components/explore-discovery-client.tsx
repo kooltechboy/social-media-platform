@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import GeographyFlag from './geography-flag';
 import BlueStarBadge from './blue-star-badge';
+import OfficialBadge from './official/official-badge';
 import { VIBE_CATEGORIES, type VibeCategory, type ExploreQueryResult } from '../lib/explore/constants';
 import {
   CANONICAL_GEOGRAPHIES,
@@ -619,7 +620,11 @@ export default function ExploreDiscoveryClient({
                           <div>
                             <h4 className="font-black text-sm md:text-base text-white group-hover:text-brand-caribbeanSea transition-colors flex items-center gap-1.5">
                               {author?.display_name || 'Caribbean Member'}
-                              {author?.is_verified && <BlueStarBadge size="xs" />}
+                              {(post.is_official || author?.is_official) ? (
+                                <OfficialBadge size="xs" showLabel={false} />
+                              ) : author?.is_verified ? (
+                                <BlueStarBadge size="xs" />
+                              ) : null}
                             </h4>
                             <span className="text-xs md:text-sm text-brand-sandstone/60">@{author?.username || 'member'}</span>
                           </div>
@@ -674,7 +679,11 @@ export default function ExploreDiscoveryClient({
                     <div className="min-w-0 flex-1">
                       <h4 className="font-black text-sm md:text-base text-white truncate group-hover:text-[#00C2A8] transition-colors flex items-center gap-1.5">
                         {c.display_name}
-                        {c.is_verified && <BlueStarBadge size="xs" category="creator" />}
+                        {c.is_official ? (
+                          <OfficialBadge size="xs" showLabel={false} />
+                        ) : c.is_verified ? (
+                          <BlueStarBadge size="xs" category="creator" />
+                        ) : null}
                       </h4>
                       <p className="text-xs md:text-sm text-brand-sandstone/70 truncate">@{c.username}</p>
                       {(c.island || c.country) && (

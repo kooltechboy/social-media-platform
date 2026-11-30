@@ -2195,6 +2195,21 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
     );
     expect(patronHtml).toContain('aria-label="Verified TUKUBI Patron"');
     expect(patronHtml).toContain('Verified TUKUBI Patron');
+
+    // Verify multiple rendered badges produce unique SVG gradient IDs via React useId()
+    const multiHtml = renderToStaticMarkup(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(BlueStarBadge, { size: 'xs' }),
+        React.createElement(BlueStarBadge, { size: 'md' })
+      )
+    );
+    const gradientIds = Array.from(multiHtml.matchAll(/linearGradient id="([^"]+)"/g)).map((m) => m[1]);
+    expect(gradientIds).toHaveLength(2);
+    expect(gradientIds[0]).not.toBe(gradientIds[1]);
+    expect(multiHtml).toContain(`url(#${gradientIds[0]})`);
+    expect(multiHtml).toContain(`url(#${gradientIds[1]})`);
   });
 
   it('renders Web OfficialBadge exclusively in Golden Hour Gold (#F59E0B / #FBBF24 / brand-goldenHour)', async () => {
@@ -2285,15 +2300,26 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
       'utf8'
     );
     expect(exploreSrc).toContain("import BlueStarBadge from './blue-star-badge'");
+    expect(exploreSrc).toContain("import OfficialBadge from './official/official-badge'");
     expect(exploreSrc).toContain('<BlueStarBadge');
+    expect(exploreSrc).toContain('<OfficialBadge');
     expect(exploreSrc).not.toContain('<CheckCircle');
+
+    const discoveryEngineSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/lib/explore/discovery-engine.ts'),
+      'utf8'
+    );
+    expect(discoveryEngineSrc).toContain('is_verified, is_official');
+    expect(discoveryEngineSrc).toContain('is_verified, is_official, account_type');
 
     const homeRailSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'apps/web/src/components/rails/home-rail.tsx'),
       'utf8'
     );
     expect(homeRailSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(homeRailSrc).toContain("import OfficialBadge from '../official/official-badge'");
     expect(homeRailSrc).toContain('<BlueStarBadge');
+    expect(homeRailSrc).toContain('<OfficialBadge');
     expect(homeRailSrc).not.toContain('<CheckCircle');
 
     const adminUsersSrc = fs.readFileSync(
@@ -2301,10 +2327,66 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
       'utf8'
     );
     expect(adminUsersSrc).toContain("import BlueStarBadge from '../../../components/blue-star-badge'");
+    expect(adminUsersSrc).toContain("import OfficialBadge from '../../../components/official/official-badge'");
+    expect(adminUsersSrc).toContain('is_verified, is_official');
     expect(adminUsersSrc).toContain('<BlueStarBadge');
+    expect(adminUsersSrc).toContain('<OfficialBadge');
+
+    const messagesCenterSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/messages/messages-center-client.tsx'),
+      'utf8'
+    );
+    expect(messagesCenterSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(messagesCenterSrc).toContain("import OfficialBadge from '../official/official-badge'");
+    expect(messagesCenterSrc).toContain('is_verified, is_official');
+    expect(messagesCenterSrc).toContain('<BlueStarBadge');
+    expect(messagesCenterSrc).toContain('<OfficialBadge');
+
+    const newMsgModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/messages/new-message-modal.tsx'),
+      'utf8'
+    );
+    expect(newMsgModalSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(newMsgModalSrc).toContain("import OfficialBadge from '../official/official-badge'");
+    expect(newMsgModalSrc).toContain('is_verified, is_official');
+    expect(newMsgModalSrc).toContain('<BlueStarBadge');
+    expect(newMsgModalSrc).toContain('<OfficialBadge');
+
+    const messagesPageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/messages/page.tsx'),
+      'utf8'
+    );
+    expect(messagesPageSrc).toContain('is_verified, is_official');
+    expect(messagesPageSrc).toContain('isOfficial: !!p.is_official');
+
+    const onlineFriendsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/online-friends-widget.tsx'),
+      'utf8'
+    );
+    expect(onlineFriendsSrc).toContain("import BlueStarBadge from './blue-star-badge'");
+    expect(onlineFriendsSrc).toContain("import OfficialBadge from './official/official-badge'");
+    expect(onlineFriendsSrc).toContain('is_verified, is_official');
+    expect(onlineFriendsSrc).toContain('<BlueStarBadge');
+    expect(onlineFriendsSrc).toContain('<OfficialBadge');
+
+    const mediaViewerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/media/tukubi-media-viewer.tsx'),
+      'utf8'
+    );
+    expect(mediaViewerSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(mediaViewerSrc).toContain('<BlueStarBadge');
+
+    const sessionWidgetSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/session-widget.tsx'),
+      'utf8'
+    );
+    expect(sessionWidgetSrc).toContain("import BlueStarBadge from './blue-star-badge'");
+    expect(sessionWidgetSrc).toContain("import OfficialBadge from './official/official-badge'");
+    expect(sessionWidgetSrc).toContain('<OfficialBadge');
+    expect(sessionWidgetSrc).toContain('<BlueStarBadge');
   });
 
-  it('defines Mobile BlueStarBadge (TOKENS.ocean / TOKENS.gold) and rolls it out across all 7 mobile screens', async () => {
+  it('defines Mobile BlueStarBadge (TOKENS.ocean / TOKENS.gold) and rolls it out with isOfficial support across all 7 mobile screens', async () => {
     const { TOKENS } = await import('../../apps/mobile/src/theme/tokens');
     expect(TOKENS.ocean).toBe('#0EA5E9');
     expect(TOKENS.gold).toBe('#F59E0B');
@@ -2314,9 +2396,78 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
     const mobileBadgeSrc = fs.readFileSync(mobileBadgePath, 'utf8');
     expect(mobileBadgeSrc).toContain('TOKENS.ocean');
     expect(mobileBadgeSrc).toContain('TOKENS.gold');
-    expect(mobileBadgeSrc).toContain("name=\"star\"");
+    expect(mobileBadgeSrc).toContain('name="star"');
     expect(mobileBadgeSrc).toContain('Official Account');
     expect(mobileBadgeSrc).toContain('Verified Blue Star');
+
+    // Unit-test rendered Mobile BlueStarBadge output for verified vs official states
+    const ts = await import('typescript');
+    const vm = await import('node:vm');
+    const React = await import('../../apps/web/node_modules/react');
+    const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+    const transpiled = ts.transpileModule(mobileBadgeSrc, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        target: ts.ScriptTarget.ES2020,
+        esModuleInterop: true,
+      },
+    });
+    const mod = { exports: {} as Record<string, any> };
+    const MockView = (props: any) =>
+      React.createElement(
+        'span',
+        {
+          'data-role': props.accessibilityRole,
+          'data-label': props.accessibilityLabel,
+        },
+        props.children
+      );
+    const MockIonicons = (props: any) =>
+      React.createElement('i', {
+        'data-name': props.name,
+        'data-size': String(props.size),
+        'data-color': props.color,
+      });
+    const localRequire = (specifier: string) => {
+      if (specifier === 'react') return React;
+      if (specifier === 'react-native') return { View: MockView };
+      if (specifier === './Icon') return { Ionicons: MockIonicons };
+      if (specifier === '../theme/tokens') return { TOKENS };
+      throw new Error(`Unexpected require in mobile BlueStarBadge test: ${specifier}`);
+    };
+    vm.runInNewContext(transpiled.outputText, {
+      module: mod,
+      exports: mod.exports,
+      require: localRequire,
+    });
+    const MobileBlueStarBadge = mod.exports.BlueStarBadge;
+
+    const verifiedMarkup = renderToStaticMarkup(
+      React.createElement(MobileBlueStarBadge, { size: 16, isOfficial: false })
+    );
+    expect(verifiedMarkup).toContain('data-role="image"');
+    expect(verifiedMarkup).toContain('data-label="Verified Blue Star"');
+    expect(verifiedMarkup).toContain('data-name="star"');
+    expect(verifiedMarkup).toContain('data-size="16"');
+    expect(verifiedMarkup).toContain(`data-color="${TOKENS.ocean}"`);
+    expect(verifiedMarkup).not.toContain(`data-color="${TOKENS.gold}"`);
+
+    const officialMarkup = renderToStaticMarkup(
+      React.createElement(MobileBlueStarBadge, { size: 18, isOfficial: true })
+    );
+    expect(officialMarkup).toContain('data-role="image"');
+    expect(officialMarkup).toContain('data-label="Official Account"');
+    expect(officialMarkup).toContain('data-name="star"');
+    expect(officialMarkup).toContain('data-size="18"');
+    expect(officialMarkup).toContain(`data-color="${TOKENS.gold}"`);
+    expect(officialMarkup).not.toContain(`data-color="${TOKENS.ocean}"`);
+
+    const mobilePostLibSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/mobile/src/lib/supabase.ts'),
+      'utf8'
+    );
+    expect(mobilePostLibSrc).toContain('isOfficial?: boolean;');
 
     const mobileScreens = [
       'ProfileScreen.tsx',
@@ -2334,6 +2485,8 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
       );
       expect(screenSrc, `Expected BlueStarBadge import in ${file}`).toContain("from '../components/BlueStarBadge'");
       expect(screenSrc, `Expected <BlueStarBadge usage in ${file}`).toContain('<BlueStarBadge');
+      expect(screenSrc, `Expected is_official query select in ${file}`).toContain('is_official');
+      expect(screenSrc, `Expected isOfficial prop wiring in ${file}`).toContain('isOfficial={');
     }
   });
 });

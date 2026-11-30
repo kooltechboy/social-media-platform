@@ -41,6 +41,7 @@ import NewMessageModal, { type NewMessageMember } from './new-message-modal';
 import ConversationDetailsPanel from './conversation-details-panel';
 import UserAvatar from '../user-avatar';
 import BlueStarBadge from '../blue-star-badge';
+import OfficialBadge from '../official/official-badge';
 import {
   handleMessageRequestAction,
   getOrCreateDirectConversationAction,
@@ -219,7 +220,7 @@ export default function MessagesCenterClient({
         const clean = query.replace(/^@/, '');
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, display_name, username, avatar_url, is_verified, bio')
+          .select('id, display_name, username, avatar_url, is_verified, is_official, bio')
           .or(`display_name.ilike.%${clean}%,username.ilike.%${clean}%`)
           .neq('id', currentUserId)
           .limit(8);
@@ -232,6 +233,7 @@ export default function MessagesCenterClient({
               username: p.username || p.id.slice(0, 8),
               avatarUrl: p.avatar_url,
               isVerified: !!p.is_verified,
+              isOfficial: !!p.is_official,
               isOnline: onlineUserIds.has(p.id),
               bio: p.bio,
             }))
@@ -643,7 +645,11 @@ export default function MessagesCenterClient({
                           <h4 className="text-xs font-bold text-white truncate group-hover:text-brand-caribbeanSea transition-colors">
                             {person.name}
                           </h4>
-                          {person.isVerified && <BlueStarBadge size="xs" />}
+                          {person.isOfficial ? (
+                            <OfficialBadge size="xs" showLabel={false} />
+                          ) : person.isVerified ? (
+                            <BlueStarBadge size="xs" />
+                          ) : null}
                         </div>
                         <p className="text-[11px] text-slate-400 truncate">@{person.username}</p>
                       </div>

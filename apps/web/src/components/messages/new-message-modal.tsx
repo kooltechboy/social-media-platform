@@ -15,6 +15,7 @@ import {
 import { createBrowserClient } from '@supabase/ssr';
 import UserAvatar from '../user-avatar';
 import BlueStarBadge from '../blue-star-badge';
+import OfficialBadge from '../official/official-badge';
 import {
   getOrCreateDirectConversationAction,
   createGroupConversationAction,
@@ -26,6 +27,7 @@ export interface NewMessageMember {
   username: string;
   avatarUrl?: string | null;
   isVerified?: boolean;
+  isOfficial?: boolean;
   isOnline?: boolean;
   bio?: string | null;
   isFriend?: boolean;
@@ -103,7 +105,7 @@ export default function NewMessageModal({
           const clean = search.replace(/^@/, '').trim();
           let query = supabase
             .from('profiles')
-            .select('id, display_name, username, avatar_url, is_verified, bio')
+            .select('id, display_name, username, avatar_url, is_verified, is_official, bio')
             .eq('is_private', false)
             .or(`display_name.ilike.%${clean}%,username.ilike.%${clean}%`)
             .limit(10);
@@ -123,6 +125,7 @@ export default function NewMessageModal({
               username: p.username || p.id.slice(0, 8),
               avatarUrl: p.avatar_url,
               isVerified: !!p.is_verified,
+              isOfficial: !!p.is_official,
               bio: p.bio,
               isFriend: friendSet.has(p.id),
             }));
@@ -377,9 +380,11 @@ export default function NewMessageModal({
                             <span className="text-xs font-black text-white truncate">
                               {member.name}
                             </span>
-                            {member.isVerified && (
+                            {member.isOfficial ? (
+                              <OfficialBadge size="xs" showLabel={false} />
+                            ) : member.isVerified ? (
                               <BlueStarBadge size="xs" />
-                            )}
+                            ) : null}
                             <span
                               className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border ${
                                 member.isFriend
@@ -459,9 +464,11 @@ export default function NewMessageModal({
                           <span className="text-xs font-black text-white truncate">
                             {member.name}
                           </span>
-                          {member.isVerified && (
+                          {member.isOfficial ? (
+                            <OfficialBadge size="xs" showLabel={false} />
+                          ) : member.isVerified ? (
                             <BlueStarBadge size="xs" />
-                          )}
+                          ) : null}
                           <span
                             className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border ${
                               member.isFriend
