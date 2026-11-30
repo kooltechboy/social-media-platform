@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  computeStoreTokenFingerprint,
   resolveStoreSku,
   verifyStorePurchase,
   type StoreIapPlatform,
@@ -120,28 +121,58 @@ export async function POST(request: NextRequest) {
     }
 
     const verifiedPlatform: StoreIapPlatform = platform;
-    const idempotencyKey = `iap_${verifiedPlatform}_${transactionId}`;
+    const rawIdempotencyKey = `iap_${verifiedPlatform}_${transactionId}`;
+    const precheckTokenFingerprint = await computeStoreTokenFingerprint(
+      verifiedPlatform,
+      verifiedPlatform === 'android' ? purchaseToken : transactionId
+    );
+
+    const hasExistingClaim = async (keys: { idempotencyKey: string; tokenFingerprint: string }) => {
+      const [{ data: existingTx, error: txLookupErr }, { data: existingFpTx, error: fpErr }, { data: existingSub, error: subErr }] =
+        await Promise.all([
+          serviceSupabase
+            .from('payment_transactions')
+            .select('id, status')
+            .eq('idempotency_key', keys.idempotencyKey)
+            .maybeSingle(),
+          serviceSupabase
+            .from('payment_transactions')
+            .select('id, status')
+            .eq('provider_transaction_id', keys.tokenFingerprint)
+            .maybeSingle(),
+          serviceSupabase
+            .from('commercial_subscriptions')
+            .select('id, subscriber_id, provider_subscription_id')
+            .eq('provider_subscription_id', keys.tokenFingerprint)
+            .maybeSingle(),
+        ]);
+
+      if (txLookupErr || fpErr || subErr) {
+        return { error: 'Unable to verify transaction idempotency.' as const };
+      }
+      if (existingTx || existingFpTx || existingSub) {
+        return {
+          conflict: true as const,
+          transactionId: existingTx?.id || existingFpTx?.id || existingSub?.id || null,
+        };
+      }
+      return { conflict: false as const };
+    };
 
     // Replay protection BEFORE contacting Apple / Google verification APIs
-    const { data: existingTx, error: txLookupErr } = await serviceSupabase
-      .from('payment_transactions')
-      .select('id, status')
-      .eq('idempotency_key', idempotencyKey)
-      .maybeSingle();
-
-    if (txLookupErr) {
-      return NextResponse.json(
-        { error: 'Unable to verify transaction idempotency.' },
-        { status: 503 }
-      );
+    const preReplay = await hasExistingClaim({
+      idempotencyKey: rawIdempotencyKey,
+      tokenFingerprint: precheckTokenFingerprint,
+    });
+    if (preReplay.error) {
+      return NextResponse.json({ error: preReplay.error }, { status: 503 });
     }
-
-    if (existingTx) {
+    if (preReplay.conflict) {
       return NextResponse.json(
         {
-          error: 'Store transaction has already been processed.',
-          transactionId: existingTx.id,
-          idempotencyKey,
+          error: 'Store transaction or purchase token has already been processed.',
+          transactionId: preReplay.transactionId,
+          idempotencyKey: rawIdempotencyKey,
         },
         { status: 409 }
       );
@@ -195,16 +226,42 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const canonicalTxId = verification.canonicalTransactionId || transactionId;
+    const idempotencyKey = `iap_${verifiedPlatform}_${canonicalTxId}`;
+    const tokenFingerprint = verification.tokenFingerprint || precheckTokenFingerprint;
+
+    if (idempotencyKey !== rawIdempotencyKey || tokenFingerprint !== precheckTokenFingerprint) {
+      const postReplay = await hasExistingClaim({
+        idempotencyKey,
+        tokenFingerprint,
+      });
+      if (postReplay.error) {
+        return NextResponse.json({ error: postReplay.error }, { status: 503 });
+      }
+      if (postReplay.conflict) {
+        return NextResponse.json(
+          {
+            error: 'Store transaction or purchase token has already been claimed.',
+            transactionId: postReplay.transactionId,
+            idempotencyKey,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const provider = verifiedPlatform === 'ios' ? 'apple_pay' : 'google_pay';
+    const isSandbox = verification.environment === 'sandbox';
     const activation = await activatePlatformSubscription(serviceSupabase, {
       tierId: sku.tierId,
       userId: authUser.id,
-      providerSubscriptionId: idempotencyKey,
+      providerSubscriptionId: tokenFingerprint,
       provider,
       businessId: resolvedBusinessId,
       billingInterval: sku.billingInterval,
       periodEnd: verification.expiresAt,
       idempotencyKey,
+      skipLedger: isSandbox,
     });
 
     if (!activation.activated) {
@@ -218,6 +275,7 @@ export async function POST(request: NextRequest) {
       success: true,
       verified: true,
       status: 'active',
+      environment: verification.environment || 'production',
       platform: verifiedPlatform,
       productId: sku.productId,
       tierId: sku.tierId,

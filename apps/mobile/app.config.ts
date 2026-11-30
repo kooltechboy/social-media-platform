@@ -6,10 +6,11 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
  */
 export default ({ config }: ConfigContext): ExpoConfig => {
   const easProjectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim();
+  const rawIosBuildNumber = process.env.EXPO_PUBLIC_IOS_BUILD_NUMBER?.trim();
   const iosBuildNumber =
-    process.env.EXPO_PUBLIC_IOS_BUILD_NUMBER?.trim() ||
-    config.ios?.buildNumber ||
-    '1';
+    rawIosBuildNumber && /^\d+(\.\d+){0,2}$/.test(rawIosBuildNumber)
+      ? rawIosBuildNumber
+      : config.ios?.buildNumber || '1';
   const rawAndroidCode = process.env.EXPO_PUBLIC_ANDROID_VERSION_CODE?.trim();
   const parsedAndroidCode =
     rawAndroidCode && /^\d+$/.test(rawAndroidCode)

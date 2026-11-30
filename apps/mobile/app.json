@@ -74,7 +74,17 @@
             { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/messages" },
             { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/notifications" },
             { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/friends" },
-            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/finance" }
+            { "scheme": "https", "host": "tukubi.com", "pathPrefix": "/finance" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/home" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/explore" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/marketplace" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/reels" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/shorts" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/profile" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/messages" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/notifications" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/friends" },
+            { "scheme": "https", "host": "www.tukubi.com", "pathPrefix": "/finance" }
           ],
           "category": ["BROWSABLE", "DEFAULT"]
         }

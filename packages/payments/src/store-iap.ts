@@ -93,6 +93,8 @@ export interface VerifyStorePurchaseResult {
   platform: StoreIapPlatform;
   sku: StoreSkuDefinition | null;
   transactionId: string;
+  canonicalTransactionId?: string;
+  tokenFingerprint?: string;
   expiresAt?: string;
   environment?: 'production' | 'sandbox';
   reason?: string;
@@ -125,10 +127,35 @@ interface GoogleServiceAccount {
 interface GoogleSubscriptionV2Response {
   packageName?: string;
   subscriptionState?: string;
+  latestOrderId?: string;
+  testPurchaseContext?: Record<string, unknown> | null;
   lineItems?: Array<{
     productId?: string;
     expiryTime?: string;
   }>;
+}
+
+/**
+ * Computes a deterministic SHA-256 token/transaction fingerprint for replay protection
+ * without storing raw purchase tokens in query indexes.
+ */
+export async function computeStoreTokenFingerprint(
+  platform: StoreIapPlatform,
+  rawTokenOrTxId: string
+): Promise<string> {
+  const normalized = `${platform}:${rawTokenOrTxId.trim()}`;
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const digest = await subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(normalized)
+    );
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `iap_fp_${platform}_${hex}`;
+  }
+  return `iap_fp_${platform}_${encodeURIComponent(rawTokenOrTxId.trim()).slice(0, 80)}`;
 }
 
 const APPLE_PRODUCTION_VERIFY_URL = 'https://buy.itunes.apple.com/verifyReceipt';
@@ -233,17 +260,13 @@ function selectMatchingAppleReceiptItem(
 ): AppleReceiptLineItem | null {
   const latest = Array.isArray(payload.latest_receipt_info) ? payload.latest_receipt_info : [];
   const inApp = Array.isArray(payload.receipt?.in_app) ? payload.receipt.in_app : [];
+  // Require strict transaction_id match (never fall back to original_transaction_id alias)
   const candidates = [...latest, ...inApp].filter(
-    (item) =>
-      item?.product_id === productId &&
-      (item?.transaction_id === transactionId || item?.original_transaction_id === transactionId)
+    (item) => item?.product_id === productId && item?.transaction_id === transactionId
   );
   if (candidates.length === 0) return null;
 
-  const exactMatches = candidates.filter((item) => item.transaction_id === transactionId);
-  const pool = exactMatches.length > 0 ? exactMatches : candidates;
-
-  return pool.reduce((best, current) => {
+  return candidates.reduce((best, current) => {
     const bestExp = Number(best.expires_date_ms ?? 0);
     const currExp = Number(current.expires_date_ms ?? 0);
     return currExp >= bestExp ? current : best;
@@ -374,12 +397,17 @@ async function verifyApplePurchase(
       expiresAt = new Date(expiresMs).toISOString();
     }
 
+    const canonicalTransactionId = matched.transaction_id || input.transactionId;
+    const tokenFingerprint = await computeStoreTokenFingerprint('ios', canonicalTransactionId);
+
     return {
       verified: true,
       configured: true,
       platform: 'ios',
       sku,
       transactionId: input.transactionId,
+      canonicalTransactionId,
+      tokenFingerprint,
       expiresAt,
       environment,
     };
@@ -578,14 +606,33 @@ async function verifyGooglePlayPurchase(
       expiresAt = new Date(expiryMs).toISOString();
     }
 
+    const canonicalTransactionId = subData.latestOrderId?.trim() || input.transactionId;
+    if (subData.latestOrderId && subData.latestOrderId.trim() !== input.transactionId) {
+      return {
+        verified: false,
+        configured: true,
+        platform: 'android',
+        sku,
+        transactionId: input.transactionId,
+        reason: 'Google Play latestOrderId does not match transactionId.',
+      };
+    }
+
+    const tokenFingerprint = await computeStoreTokenFingerprint('android', purchaseToken);
+    const environment: 'production' | 'sandbox' = subData.testPurchaseContext
+      ? 'sandbox'
+      : 'production';
+
     return {
       verified: true,
       configured: true,
       platform: 'android',
       sku,
       transactionId: input.transactionId,
+      canonicalTransactionId,
+      tokenFingerprint,
       expiresAt,
-      environment: 'production',
+      environment,
     };
   } catch (err: unknown) {
     return {

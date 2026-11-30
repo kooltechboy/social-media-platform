@@ -80,17 +80,18 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/payments/webhooks/') ||
     (pathname.startsWith('/api/v1/podcasts/') && pathname.endsWith('/rss'));
 
-  // Mobile clients authenticate to safety endpoints (/api/v1/media/scan, /api/v1/moderation/appeals,
-  // /api/v1/moderation/screen-text) using an Authorization: Bearer JWT without browser cookies.
-  // Allow Bearer-carrying requests to pass through to the route handler (which verifies the JWT
-  // via serviceClient.auth.getUser), while rejecting requests with neither cookies nor Bearer below.
+  // Mobile clients authenticate to mobile API endpoints (safety endpoints and store IAP verification)
+  // using an Authorization: Bearer JWT without browser cookies. Allow Bearer-carrying requests to pass
+  // through to the route handler (which verifies the JWT via serviceClient.auth.getUser), while
+  // rejecting requests with neither cookies nor Bearer below.
   const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
   const hasBearerAuthHeader = Boolean(authHeader && /^Bearer\s+\S+/i.test(authHeader.trim()));
   const allowBearerSafetyApiPassThrough =
     hasBearerAuthHeader &&
     (pathname === '/api/v1/media/scan' ||
       pathname === '/api/v1/moderation/appeals' ||
-      pathname === '/api/v1/moderation/screen-text');
+      pathname === '/api/v1/moderation/screen-text' ||
+      pathname === '/api/payments/iap/verify');
 
   // Determine if this route actually needs an auth check. Public-exempt
   // routes never need getUser(), but the root `/` (for authenticated home feed vs login redirect)

@@ -131,25 +131,30 @@ export async function resolveOwnedBusinessId(
   if (!supabase || !userId) return null;
 
   if (preferredBusinessId) {
-    const { data: ownedBiz } = await supabase
+    const ownedBase = supabase
       .from('businesses')
-      .select('id')
+      .select('id, deleted_at')
       .eq('id', preferredBusinessId)
-      .eq('owner_id', userId)
-      .maybeSingle();
+      .eq('owner_id', userId);
+    const ownedQuery = typeof ownedBase.is === 'function' ? ownedBase.is('deleted_at', null) : ownedBase;
+    const { data: ownedBiz } = await ownedQuery.maybeSingle();
 
-    return ownedBiz?.id || null;
+    if (!ownedBiz?.id || ownedBiz.deleted_at) return null;
+    return ownedBiz.id;
   }
 
-  const { data: biz } = await supabase
+  const bizBase = supabase
     .from('businesses')
-    .select('id')
-    .eq('owner_id', userId)
+    .select('id, deleted_at')
+    .eq('owner_id', userId);
+  const bizQuery = typeof bizBase.is === 'function' ? bizBase.is('deleted_at', null) : bizBase;
+  const { data: biz } = await bizQuery
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle();
 
-  return biz?.id || null;
+  if (!biz?.id || biz.deleted_at) return null;
+  return biz.id;
 }
 
 export function isBusinessTierCategory(

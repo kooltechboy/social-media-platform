@@ -53,7 +53,8 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
           (f: any) =>
             f.autoVerify === true &&
             Array.isArray(f.data) &&
-            f.data.some((d: any) => d.scheme === 'https' && d.host === 'tukubi.com')
+            f.data.some((d: any) => d.scheme === 'https' && d.host === 'tukubi.com') &&
+            f.data.some((d: any) => d.scheme === 'https' && d.host === 'www.tukubi.com')
         )
       ).toBe(true);
 
@@ -84,9 +85,11 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
         expect(evaluatedDefault.ios?.buildNumber).toBe('1');
         expect(evaluatedDefault.android?.versionCode).toBe(1);
 
-        // Partial numeric string must NOT be accepted as a valid integer versionCode
+        // Invalid numeric/build strings must NOT be accepted as valid overrides
+        process.env.EXPO_PUBLIC_IOS_BUILD_NUMBER = 'abc';
         process.env.EXPO_PUBLIC_ANDROID_VERSION_CODE = '12abc';
         const evaluatedPartial = buildConfig({ config: expo } as any);
+        expect(evaluatedPartial.ios?.buildNumber).toBe('1');
         expect(evaluatedPartial.android?.versionCode).toBe(1);
 
         process.env.EXPO_PUBLIC_EAS_PROJECT_ID = '11111111-2222-3333-4444-555555555555';
@@ -753,6 +756,7 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
           ownedBusinessId?: string | null;
         }) => {
           let txRow: any = opts?.existingTx ?? null;
+          let commSubRow: any = null;
           const updates: any[] = [];
           const client: any = {
             auth: {
@@ -769,10 +773,20 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
               if (table === 'payment_transactions') {
                 return {
                   select: () => ({
-                    eq: () => ({
-                      maybeSingle: async () => ({ data: txRow, error: null }),
-                      single: async () => ({ data: txRow, error: null }),
-                    }),
+                    eq: (col: string, val: string) => {
+                      const matched =
+                        txRow &&
+                        ((col === 'idempotency_key' && txRow.idempotency_key === val) ||
+                          (col === 'provider_transaction_id' &&
+                            txRow.provider_transaction_id === val) ||
+                          (col === 'id' && txRow.id === val))
+                          ? txRow
+                          : null;
+                      return {
+                        maybeSingle: async () => ({ data: matched, error: null }),
+                        single: async () => ({ data: matched, error: null }),
+                      };
+                    },
                   }),
                   insert: (payload: any) => ({
                     select: () => ({
@@ -814,21 +828,28 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
                 };
               }
               if (table === 'businesses') {
+                const bizRecord = opts?.ownedBusinessId
+                  ? { id: opts.ownedBusinessId, deleted_at: null }
+                  : null;
                 return {
                   select: () => ({
                     eq: () => ({
                       eq: () => ({
-                        maybeSingle: async () => ({
-                          data: opts?.ownedBusinessId ? { id: opts.ownedBusinessId } : null,
-                          error: null,
+                        is: () => ({
+                          maybeSingle: async () => ({ data: bizRecord, error: null }),
+                        }),
+                        maybeSingle: async () => ({ data: bizRecord, error: null }),
+                      }),
+                      is: () => ({
+                        order: () => ({
+                          limit: () => ({
+                            maybeSingle: async () => ({ data: bizRecord, error: null }),
+                          }),
                         }),
                       }),
                       order: () => ({
                         limit: () => ({
-                          maybeSingle: async () => ({
-                            data: opts?.ownedBusinessId ? { id: opts.ownedBusinessId } : null,
-                            error: null,
-                          }),
+                          maybeSingle: async () => ({ data: bizRecord, error: null }),
                         }),
                       }),
                     }),
@@ -838,9 +859,20 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
               if (table === 'commercial_subscriptions') {
                 return {
                   select: () => ({
-                    eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+                    eq: (col: string, val: string) => ({
+                      maybeSingle: async () => ({
+                        data:
+                          commSubRow &&
+                          col === 'provider_subscription_id' &&
+                          commSubRow.provider_subscription_id === val
+                            ? commSubRow
+                            : null,
+                        error: null,
+                      }),
+                    }),
                   }),
                   upsert: async (payload: any) => {
+                    commSubRow = { id: 'comm-sub-1', ...payload };
                     updates.push({ table, payload });
                     return { error: null };
                   },
@@ -1036,9 +1068,249 @@ describe('Sub-Project 5 — Apple App Store & Google Play Store-Build Readiness'
         );
         expect(replayRes.status).toBe(409);
         expect(appleFetchSpy).toHaveBeenCalledTimes(1);
+
+        // 5. Rejects iOS original_transaction_id alias fallback (prevents duplicate settlement bypass)
+        const { verifyStorePurchase } = await import('../../packages/payments/src/store-iap');
+        const aliasResult = await verifyStorePurchase({
+          platform: 'ios',
+          productId: 'com.tukubi.patron.monthly',
+          transactionId: 'orig-tx-only',
+          receiptData: 'valid-base64-receipt',
+          fetchFn: async () =>
+            ({
+              ok: true,
+              status: 200,
+              json: async () => ({
+                status: 0,
+                receipt: {
+                  bundle_id: 'com.tukubi.app',
+                  in_app: [
+                    {
+                      product_id: 'com.tukubi.patron.monthly',
+                      transaction_id: 'renewed-tx-999',
+                      original_transaction_id: 'orig-tx-only',
+                      expires_date_ms: String(Date.now() + 30 * 86400 * 1000),
+                    },
+                  ],
+                },
+              }),
+            }) as Response,
+        });
+        expect(aliasResult.verified).toBe(false);
+        expect(aliasResult.reason).toMatch(/Matching Apple IAP transaction/i);
       } finally {
         if (prevAppleSecret === undefined) delete process.env.APPLE_IAP_SHARED_SECRET;
         else process.env.APPLE_IAP_SHARED_SECRET = prevAppleSecret;
+      }
+    });
+
+    it('enforces Android testPurchaseContext sandbox isolation, purchaseToken replay guard, deleted business check, and middleware Bearer pass-through', async () => {
+      const { generateKeyPairSync } = await import('node:crypto');
+      const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+      const prevGoogleCreds = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+
+      try {
+        // 1. Middleware permits Bearer-carrying requests on /api/payments/iap/verify
+        const middlewareSrc = fs.readFileSync(
+          path.resolve(repoRoot, 'apps/web/src/middleware.ts'),
+          'utf8'
+        );
+        expect(middlewareSrc).toContain("pathname === '/api/payments/iap/verify'");
+
+        // 2. Soft-deleted businesses cannot own a subscription via resolveOwnedBusinessId
+        const { resolveOwnedBusinessId } = await import(
+          '../../apps/web/src/lib/payments/subscription-sync'
+        );
+        const softDeletedClient = {
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  is: () => ({
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+        expect(
+          await resolveOwnedBusinessId(softDeletedClient, 'u-1', 'biz-deleted')
+        ).toBeNull();
+
+        // 3. Google Play testPurchaseContext routes as sandbox (skipLedger) and blocks cross-txId purchaseToken replay
+        vi.resetModules();
+        process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON = JSON.stringify({
+          client_email: 'play@tukubi-test.iam.gserviceaccount.com',
+          private_key: pem,
+          token_uri: 'https://oauth2.googleapis.com/token',
+        });
+
+        let commSubRow: any = null;
+        const updates: any[] = [];
+        const mockGoogleClient: any = {
+          auth: {
+            getUser: async () => ({
+              data: { user: { id: 'u-gp-1', email: 'gp@t.com' } },
+              error: null,
+            }),
+          },
+          from: (table: string) => {
+            if (table === 'payment_transactions') {
+              return {
+                select: () => ({
+                  eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+                }),
+              };
+            }
+            if (table === 'monetization_tier_configs') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        id: 'user_premium',
+                        price_minor_monthly: 499,
+                        currency: 'USD',
+                        account_category: 'user',
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+              };
+            }
+            if (table === 'commercial_subscriptions') {
+              return {
+                select: () => ({
+                  eq: (_col: string, val: string) => ({
+                    maybeSingle: async () => ({
+                      data:
+                        commSubRow?.provider_subscription_id === val ? commSubRow : null,
+                      error: null,
+                    }),
+                  }),
+                }),
+                upsert: async (payload: any) => {
+                  commSubRow = { id: 'comm-gp-1', ...payload };
+                  updates.push({ table, payload });
+                  return { error: null };
+                },
+              };
+            }
+            if (table === 'profiles') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        id: 'u-gp-1',
+                        status: 'active',
+                        is_verified: false,
+                        is_official: false,
+                        verification_source: 'none',
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+                update: (payload: any) => ({
+                  eq: async () => {
+                    updates.push({ table, payload });
+                    return { error: null };
+                  },
+                }),
+              };
+            }
+            return {
+              select: () => ({
+                eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+                or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+              }),
+              update: () => ({ eq: async () => ({ error: null }) }),
+            };
+          },
+        };
+
+        vi.doMock('next/server', () => ({
+          NextRequest: Request,
+          NextResponse: {
+            json: (body: unknown, init?: ResponseInit) => Response.json(body, init),
+          },
+        }));
+        vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+          getCurrentUser: async () => null,
+          createServiceSupabaseClient: async () => mockGoogleClient,
+        }));
+
+        vi.spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ access_token: 'gp-oauth-tok' }),
+          } as Response)
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              packageName: 'com.tukubi.app',
+              subscriptionState: 'SUBSCRIPTION_STATE_ACTIVE',
+              latestOrderId: 'GPA.1234-5678-9012',
+              testPurchaseContext: { fopType: 0 },
+              lineItems: [
+                {
+                  productId: 'com.tukubi.patron.monthly',
+                  expiryTime: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+                },
+              ],
+            }),
+          } as Response);
+
+        const { POST: googlePost } = await import(
+          '../../apps/web/src/app/api/payments/iap/verify/route'
+        );
+
+        const firstGpRes = await googlePost(
+          new Request('http://localhost/api/payments/iap/verify', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: 'Bearer gp-jwt',
+            },
+            body: JSON.stringify({
+              platform: 'android',
+              productId: 'com.tukubi.patron.monthly',
+              transactionId: 'GPA.1234-5678-9012',
+              purchaseToken: 'shared-purchase-token-xyz',
+            }),
+          }) as never
+        );
+        expect(firstGpRes.status).toBe(200);
+        const firstGpJson = await firstGpRes.json();
+        expect(firstGpJson.environment).toBe('sandbox');
+        // Sandbox license-tester purchase must NOT book production revenue ledger entries
+        expect(updates.some((u) => u.table === 'ledger_entries')).toBe(false);
+        expect(updates.some((u) => u.table === 'payment_transactions')).toBe(false);
+
+        // Attempting to replay SAME purchaseToken with a DIFFERENT transactionId must return 409
+        const replayWithDiffTxId = await googlePost(
+          new Request('http://localhost/api/payments/iap/verify', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: 'Bearer gp-jwt',
+            },
+            body: JSON.stringify({
+              platform: 'android',
+              productId: 'com.tukubi.patron.monthly',
+              transactionId: 'GPA.ATTEMPTED-FORGED-TX',
+              purchaseToken: 'shared-purchase-token-xyz',
+            }),
+          }) as never
+        );
+        expect(replayWithDiffTxId.status).toBe(409);
+      } finally {
+        if (prevGoogleCreds === undefined) delete process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+        else process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON = prevGoogleCreds;
       }
     });
 
