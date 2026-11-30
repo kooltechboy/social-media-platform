@@ -1033,6 +1033,7 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
 
       const adminFn = extractFnBlock('is_verification_admin');
       expect(adminFn).toContain('SECURITY DEFINER');
+      expect(adminFn).toContain("COALESCE(status, 'active') = 'active'");
 
       for (const triggerFn of [
         'protect_profile_verification_columns',
@@ -1243,7 +1244,7 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
       expect(initialState.biz.is_verified).toBe(true);
     });
 
-    it('blocks subscription Blue Star grant for pending_deletion, deleted_at, and suspended/banned/disabled accounts', async () => {
+    it('blocks subscription Blue Star grant for pending_deletion, deactivated, and suspended/banned/disabled accounts without selecting non-existent profiles.deleted_at', async () => {
       const { syncSubscriberBlueStar } = await import(
         '../../apps/web/src/lib/verification/blue-star-service'
       );
@@ -1254,7 +1255,6 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           profile: {
             id: 'u-del-1',
             status: 'pending_deletion',
-            deleted_at: null,
             is_verified: false,
             is_official: false,
             verification_source: 'none',
@@ -1262,11 +1262,10 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           account: { status: 'active' },
         },
         {
-          name: 'soft-deleted profile (deleted_at set)',
+          name: 'deactivated profile',
           profile: {
             id: 'u-del-2',
-            status: 'active',
-            deleted_at: '2026-11-29T00:00:00Z',
+            status: 'deactivated',
             is_verified: false,
             is_official: false,
             verification_source: 'none',
@@ -1278,7 +1277,6 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           profile: {
             id: 'u-acc-susp',
             status: 'active',
-            deleted_at: null,
             is_verified: false,
             is_official: false,
             verification_source: 'none',
@@ -1289,15 +1287,19 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
 
       for (const s of scenarios) {
         const updates: any[] = [];
+        const profileSelects: string[] = [];
         const mockSupabase = {
           from: (table: string) => {
             if (table === 'profiles') {
               return {
-                select: () => ({
-                  eq: () => ({
-                    maybeSingle: async () => ({ data: s.profile, error: null }),
-                  }),
-                }),
+                select: (cols: string) => {
+                  profileSelects.push(cols);
+                  return {
+                    eq: () => ({
+                      maybeSingle: async () => ({ data: s.profile, error: null }),
+                    }),
+                  };
+                },
                 update: (payload: any) => ({
                   eq: async () => {
                     updates.push(payload);
@@ -1328,6 +1330,10 @@ describe('Sub-Project 4 Task 1 — Migration 00126, Blue Star Domain Service, Su
           status: 'active',
         });
 
+        expect(profileSelects.length).toBeGreaterThan(0);
+        for (const cols of profileSelects) {
+          expect(cols).not.toContain('deleted_at');
+        }
         expect(updates, `Expected zero updates for ${s.name}`).toHaveLength(0);
       }
     });

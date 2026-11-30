@@ -55,7 +55,7 @@ AS $$
         ELSE EXISTS (
             SELECT 1 FROM public.accounts
             WHERE (profile_id = p_uid OR id = p_uid)
-              AND (status IS NULL OR status = 'active')
+              AND COALESCE(status, 'active') = 'active'
               AND (
                   role IN ('admin', 'super_admin', 'superadmin', 'management')
                   OR (p_include_finance AND role = 'finance')

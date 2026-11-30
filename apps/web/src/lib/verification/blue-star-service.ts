@@ -194,7 +194,7 @@ export async function grantVerification(
     const { data: profile, supported } = await safeSelectMaybeSingle(
       supabase,
       'profiles',
-      'id, status, deleted_at, is_verified, is_official, verification_source, verification_category',
+      'id, status, is_verified, is_official, verification_source, verification_category',
       'id',
       params.targetId
     );
@@ -203,8 +203,8 @@ export async function grantVerification(
     }
 
     const status = String(profile.status || 'active').toLowerCase();
-    if (INELIGIBLE_PROFILE_STATUSES.has(status) || profile.deleted_at) {
-      return { granted: false, reason: 'Profile is suspended, banned, or deleted' };
+    if (INELIGIBLE_PROFILE_STATUSES.has(status)) {
+      return { granted: false, reason: 'Profile is suspended, banned, or deactivated' };
     }
 
     if (params.source === 'subscription' && !(await isAccountStandingGood(supabase, params.targetId))) {
@@ -275,14 +275,13 @@ export async function grantVerification(
       const { data: ownerProfile } = await safeSelectMaybeSingle(
         supabase,
         'profiles',
-        'id, status, deleted_at',
+        'id, status',
         'id',
         business.owner_id
       );
       if (
         (ownerProfile &&
-          (INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase()) ||
-            ownerProfile.deleted_at)) ||
+          INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase())) ||
         !(await isAccountStandingGood(supabase, business.owner_id))
       ) {
         return { granted: false, reason: 'Business owner is not in good standing' };
