@@ -2541,6 +2541,8 @@ describe('Sub-Project 4 Final Review Remediation (Important #1–#4 & Minor Clea
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.queue_profile_identity_change_rereview()');
     expect(sql).toContain('REVOKE ALL ON FUNCTION public.queue_profile_identity_change_rereview() FROM PUBLIC');
     expect(sql).toContain('trg_queue_profile_identity_change_rereview');
+    expect(sql).toContain("'[]'::jsonb");
+    expect(sql).not.toContain("'{}'::TEXT[]");
 
     // Web server action fails closed when a verified non-official user edits identity without service client
     vi.doMock('../../apps/web/src/lib/supabase/server', () => ({

@@ -183,7 +183,7 @@ BEGIN
                 NEW.id,
                 COALESCE(NULLIF(TRIM(COALESCE(OLD.verification_category, '')), ''), 'identity_rereview'),
                 NULLIF(TRIM(COALESCE(NEW.display_name, '')), ''),
-                '{}'::TEXT[],
+                '[]'::jsonb,
                 v_statement,
                 'pending',
                 v_reason,
