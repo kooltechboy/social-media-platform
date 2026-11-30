@@ -2,7 +2,6 @@ import React from 'react';
 import {
   MapPin,
   Globe,
-  BadgeCheck,
   Calendar,
   Settings,
   UserPlus,
@@ -32,6 +31,7 @@ import ProfileHeaderActions from '../../../components/profile-header-actions';
 import UserAvatar from '../../../components/user-avatar';
 import TukubiImage from '../../../components/ui/tukubi-image';
 import TukubiGallery from '../../../components/media/tukubi-gallery';
+import BlueStarBadge from '../../../components/blue-star-badge';
 import OfficialBadge from '../../../components/official/official-badge';
 import type { ProfileData } from '../../../components/profile-edit-modal';
 import { RecognitionService } from '../../../lib/recognition/recognition-service';
@@ -166,6 +166,8 @@ export default async function ProfilePage({
     is_verified?: boolean;
     is_official?: boolean;
     is_system_account?: boolean;
+    verification_category?: string | null;
+    verification_source?: string | null;
     is_private?: boolean;
     profile_visibility?: 'public' | 'followers' | 'private';
   };
@@ -416,7 +418,10 @@ export default async function ProfilePage({
                           label="Official Platform"
                         />
                       ) : profileData.is_verified ? (
-                        <BadgeCheck className="w-6 h-6 md:w-7 md:h-7 text-[#00C2A8] shrink-0" aria-label="Verified Member" />
+                        <BlueStarBadge
+                          size="md"
+                          category={profileData.verification_category || profileData.account_type}
+                        />
                       ) : null}
                     </h1>
 
@@ -915,7 +920,7 @@ export default async function ProfilePage({
                             {friend.displayName}
                           </h4>
                           {friend.isVerified && (
-                            <BadgeCheck className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                            <BlueStarBadge size="xs" />
                           )}
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                             Friend
@@ -995,7 +1000,7 @@ export default async function ProfilePage({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <h4 className="text-sm font-black text-white truncate">{p.name}</h4>
-                          {p.is_verified && <BadgeCheck className="w-4 h-4 text-[#00C2A8] shrink-0" />}
+                          {p.is_verified && <BlueStarBadge size="sm" category="business" />}
                         </div>
                         <p className="text-[11px] text-brand-sandstone/60 capitalize truncate">
                           {p.category || p.page_type || 'Universal Page'}

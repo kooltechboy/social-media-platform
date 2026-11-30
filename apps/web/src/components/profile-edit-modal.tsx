@@ -12,7 +12,6 @@ import {
   Loader2,
   CheckCircle,
   AlertCircle,
-  BadgeCheck,
   Lock,
   KeyRound,
   ExternalLink,
@@ -27,6 +26,7 @@ import {
 import { CARIBBEAN_TERRITORIES } from '../lib/constants/caribbean-territories';
 import { DIASPORA_COUNTRIES } from '../lib/constants/diaspora-hubs';
 import UserAvatar from './user-avatar';
+import BlueStarBadge from './blue-star-badge';
 import OfficialBadge from './official/official-badge';
 import { useAuth } from './auth-provider';
 import { createSupabaseBrowserClient } from '../lib/supabase/browser';
@@ -397,7 +397,7 @@ export default function ProfileEditModal({
                         label={form.username?.toLowerCase() === 'tukubi' ? 'Official TUKUBI' : 'Official Platform'}
                       />
                     ) : form.is_verified ? (
-                      <BadgeCheck className="w-4 h-4 text-brand-caribbeanSea" aria-label="Verified" />
+                      <BlueStarBadge size="sm" category={form.account_type} />
                     ) : null}
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-twilight text-brand-goldenHour border border-brand-goldenHour/30 font-bold">
                       {getAccountTypeBadgeLabel()}

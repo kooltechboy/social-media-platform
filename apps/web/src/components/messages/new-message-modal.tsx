@@ -7,7 +7,6 @@ import {
   X,
   MessageSquare,
   Users,
-  BadgeCheck,
   Sparkles,
   Loader2,
   ArrowRight,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import { createBrowserClient } from '@supabase/ssr';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
 import {
   getOrCreateDirectConversationAction,
   createGroupConversationAction,
@@ -378,7 +378,7 @@ export default function NewMessageModal({
                               {member.name}
                             </span>
                             {member.isVerified && (
-                              <BadgeCheck className="w-3.5 h-3.5 text-brand-caribbeanSea flex-shrink-0" />
+                              <BlueStarBadge size="xs" />
                             )}
                             <span
                               className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border ${
@@ -460,7 +460,7 @@ export default function NewMessageModal({
                             {member.name}
                           </span>
                           {member.isVerified && (
-                            <BadgeCheck className="w-3.5 h-3.5 text-brand-caribbeanSea flex-shrink-0" />
+                            <BlueStarBadge size="xs" />
                           )}
                           <span
                             className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border ${

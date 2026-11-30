@@ -8,7 +8,6 @@ import {
   MessageCircle,
   Share2,
   Wallet,
-  CheckCircle,
   Sparkles,
   Send,
   Loader2,
@@ -32,6 +31,7 @@ import {
   Building2,
 } from 'lucide-react';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
 import OfficialBadge from '../official/official-badge';
 import ReactionPicker, { type ReactionType } from '../reactions/reaction-picker';
 import EmojiPickerPopover from '../emoji/emoji-picker-popover';
@@ -381,14 +381,15 @@ export default function FeedPost({
                   label={post.handle.toLowerCase() === 'tukubi' ? 'Official TUKUBI' : 'Official'}
                 />
               ) : isPage ? (
-                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#0EA5E9] bg-[#0EA5E9]/10 px-2 py-0.5 rounded-full border border-[#0EA5E9]/20 shrink-0">
-                  <Building2 className="w-3 h-3" />
-                  Page
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#0EA5E9] bg-[#0EA5E9]/10 px-2 py-0.5 rounded-full border border-[#0EA5E9]/20 shrink-0">
+                    <Building2 className="w-3 h-3" />
+                    Page
+                  </span>
+                  {post.verified && <BlueStarBadge size="xs" category="business" />}
+                </>
               ) : post.verified ? (
-                <span title="Verified Member" aria-label="Verified Member" className="inline-flex items-center shrink-0">
-                  <CheckCircle className="w-4 h-4 text-[#00C2A8] fill-[#00C2A8]/15" />
-                </span>
+                <BlueStarBadge size="xs" />
               ) : null}
 
               {isPinned && (
@@ -817,12 +818,15 @@ export default function FeedPost({
                 {post.sharedPost.isOfficial ? (
                   <OfficialBadge size="xs" showLabel={false} />
                 ) : post.sharedPost.publisherType === 'page' ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-400 bg-sky-400/10 px-1.5 py-0.5 rounded-full border border-sky-400/20">
-                    <Building2 className="w-2.5 h-2.5" />
-                    Page
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-400 bg-sky-400/10 px-1.5 py-0.5 rounded-full border border-sky-400/20">
+                      <Building2 className="w-2.5 h-2.5" />
+                      Page
+                    </span>
+                    {post.sharedPost.verified && <BlueStarBadge size="xs" category="business" />}
+                  </>
                 ) : post.sharedPost.verified ? (
-                  <CheckCircle className="w-3.5 h-3.5 text-brand-caribbeanSea" />
+                  <BlueStarBadge size="xs" />
                 ) : null}
                 <span className="text-xs text-white/50">@{post.sharedPost.handle}</span>
                 <span className="text-white/30">•</span>

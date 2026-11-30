@@ -1,5 +1,5 @@
 import React from 'react';
-import { BadgeCheck, Sparkles, ShieldCheck } from 'lucide-react';
+import { BadgeCheck } from 'lucide-react';
 
 interface OfficialBadgeProps {
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -32,12 +32,13 @@ export default function OfficialBadge({
     return (
       <span
         title="Official TUKUBI Platform Account"
-        className={`inline-flex items-center justify-center text-[#0EA5E9] hover:text-[#38BDF8] transition-colors ${className}`}
+        className={`inline-flex items-center justify-center text-[#F59E0B] hover:text-[#FBBF24] transition-colors ${className}`}
         aria-label="Official TUKUBI Platform Account"
       >
         <span className="relative flex items-center justify-center">
           <BadgeCheck
-            className={`${iconSizes[size]} fill-[#0EA5E9]/20 text-[#0EA5E9] drop-shadow-[0_0_8px_rgba(14,165,233,0.4)]`}
+            aria-hidden="true"
+            className={`${iconSizes[size]} fill-[#F59E0B]/20 text-[#F59E0B] drop-shadow-[0_0_8px_rgba(245,158,11,0.45)]`}
           />
         </span>
       </span>
@@ -47,10 +48,10 @@ export default function OfficialBadge({
   return (
     <span
       title="Official TUKUBI Platform Account"
-      className={`inline-flex items-center gap-1.5 font-black uppercase tracking-wider rounded-full bg-gradient-to-r from-brand-sunriseCoral/20 via-brand-caribbeanSea/20 to-brand-twilight/40 text-[#38BDF8] border border-[#0EA5E9]/40 shadow-[0_0_12px_rgba(14,165,233,0.25)] ${textSizes[size]} ${className}`}
+      className={`inline-flex items-center gap-1.5 font-black uppercase tracking-wider rounded-full bg-gradient-to-r from-[#F59E0B]/20 via-brand-goldenHour/20 to-[#FBBF24]/15 text-[#FBBF24] border border-[#F59E0B]/45 shadow-[0_0_12px_rgba(245,158,11,0.28)] ${textSizes[size]} ${className}`}
       aria-label="Official TUKUBI Platform Account"
     >
-      <BadgeCheck className={`${iconSizes[size]} text-[#0EA5E9] fill-[#0EA5E9]/30`} />
+      <BadgeCheck aria-hidden="true" className={`${iconSizes[size]} text-[#F59E0B] fill-[#F59E0B]/25`} />
       <span>{label}</span>
     </span>
   );

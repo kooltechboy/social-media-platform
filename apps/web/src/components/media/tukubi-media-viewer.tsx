@@ -9,9 +9,9 @@ import {
   ZoomOut,
   RotateCcw,
   Download,
-  BadgeCheck,
   Play,
 } from 'lucide-react';
+import BlueStarBadge from '../blue-star-badge';
 import TukubiVideoPlayer from './tukubi-video-player';
 
 export interface ViewerMediaItem {
@@ -595,7 +595,7 @@ export default function TukubiMediaViewer({
                 </span>
               )}
               {isVerified && (
-                <BadgeCheck className="w-3.5 h-3.5 text-brand-caribbeanSea fill-brand-caribbeanSea/20 shrink-0" aria-label="Verified" />
+                <BlueStarBadge size="xs" />
               )}
               {authorHandle && (
                 <span className="text-xs font-medium text-brand-sandstone/80">

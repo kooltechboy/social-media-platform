@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   UserPlus,
   UserCheck,
-  Check,
   MapPin,
   MessageSquare,
   MoreVertical,
@@ -17,6 +16,7 @@ import {
   Lock,
 } from 'lucide-react';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
 import OfficialBadge from '../official/official-badge';
 import { type DiscoverProfile } from '../../lib/discovery/actions';
 import {
@@ -144,7 +144,7 @@ export default function PersonCard({
               {isOfficial ? (
                 <OfficialBadge size="sm" showLabel={false} />
               ) : person.is_verified ? (
-                <Check className="w-3.5 h-3.5 text-brand-caribbeanSea shrink-0" aria-label="Verified" />
+                <BlueStarBadge size="xs" />
               ) : null}
 
               {/* Explicit Member / Friend Relationship Badge */}

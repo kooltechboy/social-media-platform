@@ -32,6 +32,7 @@ import {
 } from '../lib/format';
 import { resolveReelMediaUrl } from '../lib/mediaUpload';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
   UGC_TERMS_VERSION,
@@ -964,11 +965,7 @@ export function ReelsScreen({ navigation, route }: any = {}) {
                     {creatorHandleText || creatorName}
                   </Text>
                   {creator?.is_verified ? (
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={14}
-                      color={TOKENS.teal}
-                    />
+                    <BlueStarBadge size={14} />
                   ) : null}
                 </View>
                 {item.location_tag ? (

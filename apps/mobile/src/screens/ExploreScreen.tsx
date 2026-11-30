@@ -25,6 +25,7 @@ import {
 import { useTerritories, type Territory } from '../lib/territories';
 import { supabase, getCurrentUserId } from '../lib/supabase';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 import {
   buildExcludedAuthorIdSet,
   fetchBlockedAndMutedIds,
@@ -569,7 +570,7 @@ export function ExploreScreen({ navigation }: any) {
                           {p.full_name || p.username}
                         </Text>
                         {p.is_verified && (
-                          <Ionicons name="checkmark-circle" size={13} color={TOKENS.teal} />
+                          <BlueStarBadge size={13} />
                         )}
                       </View>
                       <Text style={styles.creatorHandle} numberOfLines={1}>
@@ -723,7 +724,7 @@ export function ExploreScreen({ navigation }: any) {
                               {authorName}
                             </Text>
                             {author?.is_verified && (
-                              <Ionicons name="checkmark-circle" size={14} color={TOKENS.teal} />
+                              <BlueStarBadge size={14} />
                             )}
                           </View>
                           <Text style={styles.postAuthorHandle} numberOfLines={1}>

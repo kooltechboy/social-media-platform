@@ -10,7 +10,6 @@ import {
   Sparkles,
   ArrowRight,
   Tv,
-  CheckCircle,
   Flame,
   Building2,
   ShieldCheck,
@@ -18,6 +17,7 @@ import {
   Compass,
 } from 'lucide-react';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
 import FollowButton from '../follow-button';
 
 export interface HomeRailProps {
@@ -169,7 +169,7 @@ export default function HomeRail({
                   <div className="min-w-0">
                     <p className="text-[13.5px] font-semibold text-white truncate flex items-center gap-1 group-hover:underline decoration-white/30 underline-offset-2">
                       <span className="truncate">{person.display_name}</span>
-                      {person.is_verified && <CheckCircle className="w-3.5 h-3.5 text-brand-caribbeanSea shrink-0" />}
+                      {person.is_verified && <BlueStarBadge size="xs" />}
                     </p>
                     <p className="text-[11.5px] text-brand-mist truncate">
                       @{person.username}
@@ -218,7 +218,7 @@ export default function HomeRail({
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold text-white truncate flex items-center gap-1 group-hover:underline decoration-white/30 underline-offset-2">
                       <span className="truncate">{page.name}</span>
-                      {page.isVerified && <CheckCircle className="w-3.5 h-3.5 text-brand-caribbeanSea shrink-0" />}
+                      {page.isVerified && <BlueStarBadge size="xs" category="business" />}
                     </p>
                     <p className="text-[11.5px] text-brand-mist truncate">
                       {page.userRole ? `${page.userRole.charAt(0).toUpperCase() + page.userRole.slice(1)} \u00B7 ` : ''}
@@ -264,7 +264,7 @@ export default function HomeRail({
                   <div className="min-w-0 flex-1">
                     <p className="text-[13px] font-semibold text-white truncate flex items-center gap-1">
                       <span className="truncate">{page.name}</span>
-                      {page.isVerified && <CheckCircle className="w-3.5 h-3.5 text-brand-caribbeanSea shrink-0" />}
+                      {page.isVerified && <BlueStarBadge size="xs" category="business" />}
                     </p>
                     <p className="text-[11.5px] text-brand-mist truncate">
                       {page.followerCount !== undefined ? `${page.followerCount} followers` : page.category || 'Page'}

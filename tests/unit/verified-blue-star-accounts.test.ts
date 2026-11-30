@@ -2163,3 +2163,177 @@ describe('Sub-Project 4 Task 2 — Self-Serve Verification Actions/Page & Admin 
     });
   });
 });
+
+describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBadge Rollout', () => {
+  it('renders Web BlueStarBadge as a crisp 5-point Caribbean-Blue Star SVG with accessible category labels', async () => {
+    const React = await import('../../apps/web/node_modules/react');
+    const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+    const { default: BlueStarBadge } = await import('../../apps/web/src/components/blue-star-badge');
+
+    const defaultHtml = renderToStaticMarkup(React.createElement(BlueStarBadge, { size: 'sm' }));
+    expect(defaultHtml).toContain('<svg');
+    expect(defaultHtml).toContain('viewBox="0 0 24 24"');
+    expect(defaultHtml).toContain('aria-hidden="true"');
+    expect(defaultHtml).toContain('aria-label="Verified Account"');
+    expect(defaultHtml).toContain('title="Verified Account"');
+    expect(defaultHtml).toMatch(/#0EA5E9|#38BDF8/i);
+    expect(defaultHtml).toMatch(/<(polygon|path)\b/i);
+
+    const creatorHtml = renderToStaticMarkup(
+      React.createElement(BlueStarBadge, { size: 'md', category: 'creator', showLabel: true })
+    );
+    expect(creatorHtml).toContain('aria-label="Verified Creator"');
+    expect(creatorHtml).toContain('Verified Creator');
+
+    const businessHtml = renderToStaticMarkup(
+      React.createElement(BlueStarBadge, { size: 'xs', category: 'business' })
+    );
+    expect(businessHtml).toContain('aria-label="Verified Business"');
+
+    const patronHtml = renderToStaticMarkup(
+      React.createElement(BlueStarBadge, { size: 'lg', category: 'patron', showLabel: true })
+    );
+    expect(patronHtml).toContain('aria-label="Verified TUKUBI Patron"');
+    expect(patronHtml).toContain('Verified TUKUBI Patron');
+  });
+
+  it('renders Web OfficialBadge exclusively in Golden Hour Gold (#F59E0B / #FBBF24 / brand-goldenHour)', async () => {
+    const React = await import('../../apps/web/node_modules/react');
+    const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+    const { default: OfficialBadge } = await import('../../apps/web/src/components/official/official-badge');
+
+    const iconOnlyHtml = renderToStaticMarkup(
+      React.createElement(OfficialBadge, { size: 'sm', showLabel: false })
+    );
+    expect(iconOnlyHtml).toContain('aria-label="Official TUKUBI Platform Account"');
+    expect(iconOnlyHtml).toContain('#F59E0B');
+    expect(iconOnlyHtml).not.toContain('#0EA5E9');
+    expect(iconOnlyHtml).not.toContain('#38BDF8');
+
+    const pillHtml = renderToStaticMarkup(
+      React.createElement(OfficialBadge, {
+        size: 'md',
+        showLabel: true,
+        label: 'Official TUKUBI',
+        className: 'custom-official',
+      })
+    );
+    expect(pillHtml).toContain('Official TUKUBI');
+    expect(pillHtml).toContain('custom-official');
+    expect(pillHtml).toMatch(/#F59E0B|#FBBF24|brand-goldenHour/);
+    expect(pillHtml).not.toContain('#0EA5E9');
+    expect(pillHtml).not.toContain('#38BDF8');
+  });
+
+  it('maps VerificationBadge verified member levels to BlueStarBadge and government_verified to Golden Hour Gold', async () => {
+    const React = await import('../../apps/web/node_modules/react');
+    const { renderToStaticMarkup } = await import('../../apps/web/node_modules/react-dom/server.js');
+    const { default: VerificationBadge } = await import('../../apps/web/src/components/verification-badge');
+
+    for (const level of ['creator_verified', 'business_verified', 'identity_verified', 'institution_verified'] as const) {
+      const html = renderToStaticMarkup(
+        React.createElement(VerificationBadge, { level, showLabel: true })
+      );
+      expect(html, `Expected BlueStarBadge SVG for ${level}`).toContain('viewBox="0 0 24 24"');
+      expect(html, `Expected Caribbean Blue fill for ${level}`).toMatch(/#0EA5E9|#38BDF8/i);
+    }
+
+    const govHtml = renderToStaticMarkup(
+      React.createElement(VerificationBadge, { level: 'government_verified', showLabel: true })
+    );
+    expect(govHtml).toContain('GOVERNMENT');
+    expect(govHtml).toMatch(/brand-goldenHour|#F59E0B|#FBBF24/);
+  });
+
+  it('rolls out BlueStarBadge across Web FeedPost (including Business Pages), Profile, ProfileEditModal, PersonCard, Explore, HomeRail, and Admin Users', () => {
+    const feedPostSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/feed/feed-post.tsx'),
+      'utf8'
+    );
+    expect(feedPostSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(feedPostSrc).toContain('<BlueStarBadge size="xs" category="business" />');
+    expect(feedPostSrc).toContain('<BlueStarBadge size="xs" />');
+    expect(feedPostSrc).not.toContain('<CheckCircle');
+
+    const profilePageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/profile/[username]/page.tsx'),
+      'utf8'
+    );
+    expect(profilePageSrc).toContain("import BlueStarBadge from '../../../components/blue-star-badge'");
+    expect(profilePageSrc).toContain('<BlueStarBadge');
+    expect(profilePageSrc).toContain('profileData.verification_category || profileData.account_type');
+    expect(profilePageSrc).not.toContain('<BadgeCheck');
+
+    const editModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/profile-edit-modal.tsx'),
+      'utf8'
+    );
+    expect(editModalSrc).toContain("import BlueStarBadge from './blue-star-badge'");
+    expect(editModalSrc).toContain('<BlueStarBadge size="sm"');
+    expect(editModalSrc).not.toContain('<BadgeCheck');
+
+    const personCardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/people/person-card.tsx'),
+      'utf8'
+    );
+    expect(personCardSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(personCardSrc).toContain('<BlueStarBadge size="xs" />');
+    expect(personCardSrc).not.toContain('aria-label="Verified"');
+
+    const exploreSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/explore-discovery-client.tsx'),
+      'utf8'
+    );
+    expect(exploreSrc).toContain("import BlueStarBadge from './blue-star-badge'");
+    expect(exploreSrc).toContain('<BlueStarBadge');
+    expect(exploreSrc).not.toContain('<CheckCircle');
+
+    const homeRailSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/components/rails/home-rail.tsx'),
+      'utf8'
+    );
+    expect(homeRailSrc).toContain("import BlueStarBadge from '../blue-star-badge'");
+    expect(homeRailSrc).toContain('<BlueStarBadge');
+    expect(homeRailSrc).not.toContain('<CheckCircle');
+
+    const adminUsersSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/admin/users/page.tsx'),
+      'utf8'
+    );
+    expect(adminUsersSrc).toContain("import BlueStarBadge from '../../../components/blue-star-badge'");
+    expect(adminUsersSrc).toContain('<BlueStarBadge');
+  });
+
+  it('defines Mobile BlueStarBadge (TOKENS.ocean / TOKENS.gold) and rolls it out across all 7 mobile screens', async () => {
+    const { TOKENS } = await import('../../apps/mobile/src/theme/tokens');
+    expect(TOKENS.ocean).toBe('#0EA5E9');
+    expect(TOKENS.gold).toBe('#F59E0B');
+
+    const mobileBadgePath = path.resolve(process.cwd(), 'apps/mobile/src/components/BlueStarBadge.tsx');
+    expect(fs.existsSync(mobileBadgePath)).toBe(true);
+    const mobileBadgeSrc = fs.readFileSync(mobileBadgePath, 'utf8');
+    expect(mobileBadgeSrc).toContain('TOKENS.ocean');
+    expect(mobileBadgeSrc).toContain('TOKENS.gold');
+    expect(mobileBadgeSrc).toContain("name=\"star\"");
+    expect(mobileBadgeSrc).toContain('Official Account');
+    expect(mobileBadgeSrc).toContain('Verified Blue Star');
+
+    const mobileScreens = [
+      'ProfileScreen.tsx',
+      'HomeScreen.tsx',
+      'FeedsScreen.tsx',
+      'ExploreScreen.tsx',
+      'FriendsScreen.tsx',
+      'MessagesScreen.tsx',
+      'ReelsScreen.tsx',
+    ];
+    for (const file of mobileScreens) {
+      const screenSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/mobile/src/screens', file),
+        'utf8'
+      );
+      expect(screenSrc, `Expected BlueStarBadge import in ${file}`).toContain("from '../components/BlueStarBadge'");
+      expect(screenSrc, `Expected <BlueStarBadge usage in ${file}`).toContain('<BlueStarBadge');
+    }
+  });
+});

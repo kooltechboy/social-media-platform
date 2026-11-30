@@ -1,5 +1,6 @@
 import React from 'react';
-import { CheckCircle, ShieldCheck, Building2, Landmark, GraduationCap, Star, Sparkles } from 'lucide-react';
+import { ShieldCheck, Landmark } from 'lucide-react';
+import BlueStarBadge from './blue-star-badge';
 
 export type VerificationLevel =
   | 'unverified'
@@ -13,12 +14,14 @@ export type VerificationLevel =
 
 interface VerificationBadgeProps {
   level: VerificationLevel;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
   showLabel?: boolean;
 }
 
 export default function VerificationBadge({
   level,
+  size = 'xs',
   className = '',
   showLabel = false,
 }: VerificationBadgeProps) {
@@ -29,55 +32,55 @@ export default function VerificationBadge({
       return (
         <span
           title="Government Verified Civic Entity"
-          className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-brand-goldenHour/20 text-amber-300 border border-brand-goldenHour/40 shadow-sm ${className}`}
+          aria-label="Government Verified Civic Entity"
+          className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-brand-goldenHour/20 text-[#FBBF24] border border-brand-goldenHour/45 shadow-[0_0_10px_rgba(245,158,11,0.22)] ${className}`}
         >
-          <Landmark className="w-3 h-3 text-brand-goldenHour" />
+          <Landmark className="w-3 h-3 text-[#F59E0B]" aria-hidden="true" />
           {showLabel && <span>GOVERNMENT</span>}
         </span>
       );
 
     case 'business_verified':
       return (
-        <span
-          title="Verified Caribbean Business & Merchant"
-          className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-brand-sunriseCoral/20 text-emerald-300 border border-brand-sunriseCoral/40 shadow-sm ${className}`}
-        >
-          <Building2 className="w-3 h-3 text-brand-sunriseCoral" />
-          {showLabel && <span>BUSINESS</span>}
-        </span>
+        <BlueStarBadge
+          size={size}
+          category="business"
+          showLabel={showLabel}
+          label={showLabel ? 'BUSINESS' : undefined}
+          className={className}
+        />
       );
 
     case 'creator_verified':
       return (
-        <span
-          title="Verified Caribbean Creator"
-          className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-brand-caribbeanSea/20 text-brand-caribbeanSea border border-brand-caribbeanSea/40 shadow-sm ${className}`}
-        >
-          <Sparkles className="w-3 h-3 text-brand-caribbeanSea" />
-          {showLabel && <span>CREATOR</span>}
-        </span>
+        <BlueStarBadge
+          size={size}
+          category="creator"
+          showLabel={showLabel}
+          label={showLabel ? 'CREATOR' : undefined}
+          className={className}
+        />
       );
 
     case 'institution_verified':
       return (
-        <span
-          title="Verified Educational / Cultural Institution"
-          className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow-sm ${className}`}
-        >
-          <GraduationCap className="w-3 h-3 text-purple-400" />
-          {showLabel && <span>INSTITUTION</span>}
-        </span>
+        <BlueStarBadge
+          size={size}
+          category="institution"
+          showLabel={showLabel}
+          label={showLabel ? 'INSTITUTION' : undefined}
+          className={className}
+        />
       );
 
     case 'identity_verified':
       return (
-        <span
-          title="Identity Verified Caribbean Citizen / Diaspora"
-          className={`inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-brand-caribbeanSea/10 text-brand-caribbeanSea border border-brand-caribbeanSea/30 ${className}`}
-        >
-          <CheckCircle className="w-3 h-3 text-brand-caribbeanSea fill-brand-caribbeanSea/20" />
-          {showLabel && <span>VERIFIED</span>}
-        </span>
+        <BlueStarBadge
+          size={size}
+          showLabel={showLabel}
+          label={showLabel ? 'VERIFIED' : undefined}
+          className={className}
+        />
       );
 
     case 'email_verified':
@@ -88,7 +91,7 @@ export default function VerificationBadge({
           title="Contact Verified"
           className={`inline-flex items-center gap-1 text-[10px] font-semibold text-brand-sandstone/60 ${className}`}
         >
-          <ShieldCheck className="w-3 h-3 text-brand-sandstone/40" />
+          <ShieldCheck className="w-3 h-3 text-brand-sandstone/40" aria-hidden="true" />
         </span>
       );
   }

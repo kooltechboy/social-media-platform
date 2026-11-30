@@ -1,9 +1,10 @@
 import React from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { Users, Search, BadgeCheck } from 'lucide-react';
+import { Users, Search } from 'lucide-react';
 import { createServiceSupabaseClient, getAuthorizedUser } from '../../../lib/supabase/server';
 import AccessDenied from '../../../components/access-denied';
+import BlueStarBadge from '../../../components/blue-star-badge';
 
 export const dynamic = 'force-dynamic';
 
@@ -124,9 +125,7 @@ export default async function WebAdminUsersPage({
                   <td className="p-3 text-brand-sandstone/60">@{p.username}</td>
                   <td className="p-3">
                     {p.is_verified ? (
-                      <span className="flex items-center gap-1 text-brand-caribbeanSea font-semibold">
-                        <BadgeCheck className="w-3.5 h-3.5" /> Verified
-                      </span>
+                      <BlueStarBadge size="xs" showLabel label="Verified" />
                     ) : (
                       <span className="text-slate-600">—</span>
                     )}

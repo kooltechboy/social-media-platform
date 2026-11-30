@@ -4,7 +4,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import {
   LogOut,
-  BadgeCheck,
   User,
   Settings,
   CreditCard,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from './auth-provider';
 import UserAvatar from './user-avatar';
+import BlueStarBadge from './blue-star-badge';
 import OfficialBadge from './official/official-badge';
 
 export default function SessionWidget() {
@@ -113,7 +113,7 @@ export default function SessionWidget() {
               src={user.avatarUrl}
               name={user.displayName || user.username}
               size="md"
-              className={isOfficial ? 'ring-2 ring-brand-caribbeanSea/80' : ''}
+              className={isOfficial ? 'ring-2 ring-[#F59E0B]/80' : ''}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1">
@@ -121,9 +121,9 @@ export default function SessionWidget() {
                   {user.displayName || user.username}
                 </span>
                 {isOfficial ? (
-                  <BadgeCheck className="w-3.5 h-3.5 text-[#0EA5E9] fill-[#0EA5E9]/20 flex-shrink-0" />
+                  <OfficialBadge size="xs" showLabel={false} />
                 ) : user.isVerified ? (
-                  <BadgeCheck className="w-3.5 h-3.5 text-brand-caribbeanSea flex-shrink-0" />
+                  <BlueStarBadge size="xs" />
                 ) : null}
               </div>
               <p className="text-[11px] text-white/50 truncate">@{user.username}</p>

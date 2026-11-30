@@ -31,6 +31,7 @@ import {
 } from '../lib/format';
 import { supabase, getCurrentUserId, type MobilePost } from '../lib/supabase';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
   UGC_TERMS_VERSION,
@@ -1018,7 +1019,7 @@ export function HomeScreen({ navigation }: any) {
                         {post.author}
                       </Text>
                       {post.isVerified && (
-                        <Ionicons name="checkmark-circle" size={15} color={TOKENS.teal} />
+                        <BlueStarBadge size={15} />
                       )}
                     </View>
                     <Text style={styles.authorSubline} numberOfLines={1}>

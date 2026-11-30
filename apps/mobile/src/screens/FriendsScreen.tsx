@@ -16,6 +16,7 @@ import { TOKENS } from '../theme/tokens';
 import { Ionicons } from '../components/Icon';
 import { profileLabel, profileHandle, initialsOf } from '../lib/format';
 import { supabase } from '../lib/supabase';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 
 export interface FriendProfile {
   id: string;
@@ -548,8 +549,8 @@ export function FriendsScreen({ navigation }: any) {
                     <Text style={styles.cardName} numberOfLines={1}>
                       {item.display_name}
                     </Text>
-                    {item.is_verified && (
-                      <Ionicons name="checkmark-circle" size={14} color={TOKENS.teal} />
+                    {(item.is_verified || item.is_official) && (
+                      <BlueStarBadge isOfficial={Boolean(item.is_official)} size={14} />
                     )}
                     <View
                       style={[

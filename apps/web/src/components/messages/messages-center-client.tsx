@@ -32,7 +32,6 @@ import {
   MoreVertical,
   ChevronDown,
   Loader2,
-  BadgeCheck,
   PanelRightClose,
   PanelRightOpen,
   UserPlus,
@@ -41,6 +40,7 @@ import MessageThread, { type ThreadMessage } from '../message-thread';
 import NewMessageModal, { type NewMessageMember } from './new-message-modal';
 import ConversationDetailsPanel from './conversation-details-panel';
 import UserAvatar from '../user-avatar';
+import BlueStarBadge from '../blue-star-badge';
 import {
   handleMessageRequestAction,
   getOrCreateDirectConversationAction,
@@ -643,7 +643,7 @@ export default function MessagesCenterClient({
                           <h4 className="text-xs font-bold text-white truncate group-hover:text-brand-caribbeanSea transition-colors">
                             {person.name}
                           </h4>
-                          {person.isVerified && <BadgeCheck className="w-3 h-3 text-brand-caribbeanSea shrink-0" />}
+                          {person.isVerified && <BlueStarBadge size="xs" />}
                         </div>
                         <p className="text-[11px] text-slate-400 truncate">@{person.username}</p>
                       </div>

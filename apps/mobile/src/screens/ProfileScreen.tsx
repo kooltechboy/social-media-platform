@@ -25,6 +25,7 @@ import {
 } from '../lib/format';
 import { useTerritories } from '../lib/territories';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 import { fetchBlockedAndMutedIds, unblockMobileUser } from '../lib/safety';
 
 const { width: screenWidth } = Dimensions.get('window');
@@ -514,7 +515,7 @@ export function ProfileScreen({ onLogout, navigation, route }: ProfileScreenProp
                 {resolvedLabel}
               </Text>
               {isVerifiedProfile && (
-                <Ionicons name="checkmark-circle" size={18} color={TOKENS.teal} />
+                <BlueStarBadge isOfficial={Boolean(profile?.is_official)} size={18} />
               )}
             </View>
             {resolvedHandle ? <Text style={styles.username}>{resolvedHandle}</Text> : null}

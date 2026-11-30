@@ -18,6 +18,7 @@ import { Ionicons } from '../components/Icon';
 import { profileLabel, profileHandle, initialsOf } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import { SafetyActionSheet } from '../components/SafetyActionSheet';
+import { BlueStarBadge } from '../components/BlueStarBadge';
 import { UgcTermsModal } from '../components/UgcTermsModal';
 import {
   UGC_TERMS_VERSION,
@@ -1059,7 +1060,7 @@ export function MessagesScreen({ route }: any) {
                         <View style={styles.userNameRow}>
                           <Text style={styles.userResultName}>{item.display_name || item.username}</Text>
                           {item.is_verified && (
-                            <Ionicons name="checkmark-circle" size={14} color={TOKENS.teal} />
+                            <BlueStarBadge size={14} />
                           )}
                         </View>
                         <Text style={styles.userResultHandle}>@{item.username}</Text>
