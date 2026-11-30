@@ -1,6 +1,8 @@
 import {
   CommissionEngine,
+  PAYPAL_PLAN_ENV_MAP,
   TransactionLedgerService,
+  resolvePayPalPlanId,
   type AccountCategory,
 } from '@caribbean/payments';
 
@@ -125,8 +127,18 @@ export async function resolveOwnedBusinessId(
   userId: string,
   preferredBusinessId?: string | null
 ): Promise<string | null> {
-  if (preferredBusinessId) return preferredBusinessId;
   if (!supabase || !userId) return null;
+
+  if (preferredBusinessId) {
+    const { data: ownedBiz } = await supabase
+      .from('businesses')
+      .select('id')
+      .eq('id', preferredBusinessId)
+      .eq('owner_id', userId)
+      .maybeSingle();
+
+    return ownedBiz?.id || null;
+  }
 
   const { data: biz } = await supabase
     .from('businesses')
@@ -171,6 +183,7 @@ export interface ActivatePlatformSubscriptionParams {
   tierId: string;
   userId: string;
   providerSubscriptionId: string;
+  providerPlanId?: string | null;
   provider?: string;
   businessId?: string | null;
   billingInterval?: 'monthly' | 'annual';
@@ -196,6 +209,38 @@ export async function activatePlatformSubscription(
     .select('*')
     .eq('id', params.tierId)
     .maybeSingle();
+
+  if (params.providerPlanId) {
+    const envVar = PAYPAL_PLAN_ENV_MAP[params.tierId];
+    const hasEnvOverride = Boolean(
+      envVar && typeof process !== 'undefined' && process.env?.[envVar]?.trim()
+    );
+    const expectedPlanId = hasEnvOverride
+      ? resolvePayPalPlanId(params.tierId)
+      : resolvePayPalPlanId(tier?.paypal_plan_id || params.tierId);
+
+    if (params.providerPlanId !== expectedPlanId) {
+      return {
+        activated: false,
+        tierId: params.tierId,
+        businessId: null,
+        error: `PayPal plan_id mismatch: expected ${expectedPlanId}, got ${params.providerPlanId}`,
+      };
+    }
+  }
+
+  let resolvedBusinessId: string | null = null;
+  if (BUSINESS_SYNCED_TIERS.has(params.tierId)) {
+    resolvedBusinessId = await resolveOwnedBusinessId(supabase, params.userId, params.businessId);
+    if (params.businessId && !resolvedBusinessId) {
+      return {
+        activated: false,
+        tierId: params.tierId,
+        businessId: null,
+        error: 'Business ownership verification failed for subscription activation',
+      };
+    }
+  }
 
   const billingInterval: 'monthly' | 'annual' =
     params.billingInterval === 'annual' ? 'annual' : 'monthly';
@@ -245,26 +290,22 @@ export async function activatePlatformSubscription(
     };
   }
 
-  let resolvedBusinessId: string | null = null;
-  if (BUSINESS_SYNCED_TIERS.has(params.tierId)) {
-    resolvedBusinessId = await resolveOwnedBusinessId(supabase, params.userId, params.businessId);
-    if (resolvedBusinessId) {
-      await supabase
-        .from('business_subscriptions')
-        .upsert(
-          {
-            business_id: resolvedBusinessId,
-            plan_id: params.tierId,
-            status: 'active',
-            current_period_start: periodStart,
-            current_period_end: periodEnd,
-            cancel_at_period_end: false,
-            payment_intent_id: params.paymentIntentId || null,
-            updated_at: nowIso,
-          },
-          { onConflict: 'business_id' }
-        );
-    }
+  if (BUSINESS_SYNCED_TIERS.has(params.tierId) && resolvedBusinessId) {
+    await supabase
+      .from('business_subscriptions')
+      .upsert(
+        {
+          business_id: resolvedBusinessId,
+          plan_id: params.tierId,
+          status: 'active',
+          current_period_start: periodStart,
+          current_period_end: periodEnd,
+          cancel_at_period_end: false,
+          payment_intent_id: params.paymentIntentId || null,
+          updated_at: nowIso,
+        },
+        { onConflict: 'business_id' }
+      );
   }
 
   let transactionId: string | null = null;
@@ -311,6 +352,7 @@ export interface ActivateCreatorFanSubscriptionParams {
   planId: string;
   userId: string;
   providerSubscriptionId: string;
+  providerPlanId?: string | null;
   provider?: string;
   billingSource?: 'paypal' | 'stripe' | 'user_wallet' | 'apple_iap' | 'google_play' | 'card';
   periodEnd?: string;
@@ -340,6 +382,18 @@ export async function activateCreatorFanSubscription(
       activated: false,
       planId: params.planId,
       error: 'Creator subscription plan not found',
+    };
+  }
+
+  if (
+    params.providerPlanId &&
+    plan.paypal_plan_id &&
+    params.providerPlanId !== plan.paypal_plan_id
+  ) {
+    return {
+      activated: false,
+      planId: params.planId,
+      error: `PayPal plan_id mismatch for creator plan ${plan.id}`,
     };
   }
 
@@ -450,4 +504,75 @@ export async function activateCreatorFanSubscription(
     creatorAccountId: creatorAcc.id,
     transactionId,
   };
+}
+
+/**
+ * Shared subscription fulfillment helper invoked by both /api/payments/paypal/capture
+ * and PAYMENT.CAPTURE.COMPLETED webhooks when a captured payment_intent represents a subscription.
+ */
+export async function fulfillCapturedSubscriptionIntent(
+  supabase: any,
+  intent: Record<string, any>,
+  options: { captureId: string }
+): Promise<{ fulfilled: boolean }> {
+  const referenceType =
+    intent.reference_type ||
+    (intent.product_type === 'digital_subscription' ? 'subscription' : null);
+
+  if (referenceType !== 'subscription') {
+    return { fulfilled: false };
+  }
+
+  const intentPayerId = intent.payer_id || intent.user_id;
+  if (!intentPayerId) {
+    return { fulfilled: false };
+  }
+
+  const resolvedTierId =
+    intent.tier_id ||
+    intent.metadata?.tierId ||
+    (!intent.creator_id ? intent.reference_id : null);
+  const resolvedPlanId =
+    intent.metadata?.planId ||
+    (intent.creator_id ? intent.reference_id : null);
+
+  if (intent.creator_id && resolvedPlanId) {
+    const res = await activateCreatorFanSubscription(supabase, {
+      planId: resolvedPlanId,
+      userId: intentPayerId,
+      providerSubscriptionId: options.captureId,
+      provider: 'paypal',
+      paymentIntentId: intent.id,
+      skipLedger: true,
+    });
+    return { fulfilled: res.activated };
+  }
+
+  if (resolvedTierId) {
+    let resolvedBusinessId: string | null = null;
+    if (intent.metadata?.businessSlug) {
+      const { data: biz } = await supabase
+        .from('businesses')
+        .select('id, owner_id')
+        .eq('slug', intent.metadata.businessSlug)
+        .maybeSingle();
+      if (biz && biz.owner_id === intentPayerId) {
+        resolvedBusinessId = biz.id;
+      }
+    }
+
+    const res = await activatePlatformSubscription(supabase, {
+      tierId: resolvedTierId,
+      userId: intentPayerId,
+      providerSubscriptionId: options.captureId,
+      provider: 'paypal',
+      businessId: resolvedBusinessId,
+      billingInterval: intent.metadata?.isAnnual ? 'annual' : 'monthly',
+      paymentIntentId: intent.id,
+      skipLedger: true,
+    });
+    return { fulfilled: res.activated };
+  }
+
+  return { fulfilled: false };
 }

@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ProviderRegistry, TransactionLedgerService, type TransactionType } from '@caribbean/payments';
 import { createServiceSupabaseClient, getCurrentUser } from '@/lib/supabase/server';
 import {
-  activateCreatorFanSubscription,
-  activatePlatformSubscription,
+  fulfillCapturedSubscriptionIntent,
   resolveCreatorTierCode,
 } from '@/lib/payments/subscription-sync';
 
@@ -156,14 +155,6 @@ export async function POST(request: NextRequest) {
       .eq('id', intent.id);
 
     // 6. Fulfill Order, Subscription, or Ad Campaign
-    const resolvedTierId =
-      intent.tier_id ||
-      intent.metadata?.tierId ||
-      (referenceType === 'subscription' && !intent.creator_id ? referenceId : null);
-    const resolvedPlanId =
-      intent.metadata?.planId ||
-      (referenceType === 'subscription' && intent.creator_id ? referenceId : null);
-
     if (referenceType === 'order' && referenceId) {
       await supabase
         .from('orders')
@@ -189,40 +180,10 @@ export async function POST(request: NextRequest) {
           })
           .eq('id', campaign.id);
       }
-    } else if (referenceType === 'subscription' && (resolvedTierId || resolvedPlanId)) {
-      if (intent.creator_id && resolvedPlanId) {
-        await activateCreatorFanSubscription(supabase, {
-          planId: resolvedPlanId,
-          userId: intentPayerId,
-          providerSubscriptionId: authoritativeCaptureId,
-          provider: 'paypal',
-          paymentIntentId: intent.id,
-          skipLedger: true,
-        });
-      } else if (resolvedTierId) {
-        let resolvedBusinessId: string | null = null;
-        if (intent.metadata?.businessSlug) {
-          const { data: biz } = await supabase
-            .from('businesses')
-            .select('id, owner_id')
-            .eq('slug', intent.metadata.businessSlug)
-            .maybeSingle();
-          if (biz && biz.owner_id === intentPayerId) {
-            resolvedBusinessId = biz.id;
-          }
-        }
-
-        await activatePlatformSubscription(supabase, {
-          tierId: resolvedTierId,
-          userId: intentPayerId,
-          providerSubscriptionId: authoritativeCaptureId,
-          provider: 'paypal',
-          businessId: resolvedBusinessId,
-          billingInterval: intent.metadata?.isAnnual ? 'annual' : 'monthly',
-          paymentIntentId: intent.id,
-          skipLedger: true,
-        });
-      }
+    } else if (referenceType === 'subscription') {
+      await fulfillCapturedSubscriptionIntent(supabase, intent, {
+        captureId: authoritativeCaptureId,
+      });
     }
 
     return NextResponse.json({

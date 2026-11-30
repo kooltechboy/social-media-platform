@@ -92,6 +92,17 @@ export class TransactionLedgerService {
       .single();
 
     if (error) {
+      if (error.code === '23505') {
+        const { data: existing, error: fetchErr } = await supabase
+          .from('payment_transactions')
+          .select('*')
+          .eq('idempotency_key', input.idempotencyKey)
+          .maybeSingle();
+
+        if (!fetchErr && existing) {
+          return this.mapRow(existing);
+        }
+      }
       throw new Error(`Failed to record payment transaction: ${error.message}`);
     }
 

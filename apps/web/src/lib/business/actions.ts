@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { SELLER_PLANS } from '@caribbean/payments';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -315,25 +316,100 @@ export async function upgradeSellerPlanAction(
     if (paymentIntentId) {
       const { data: intent } = await serviceSupabase
         .from('payment_intents')
-        .select('id, payer_id, status')
+        .select('id, payer_id, product_type, tier_id, reference_id, amount_minor, currency, status, metadata')
         .eq('id', paymentIntentId)
         .maybeSingle();
 
-      if (intent && intent.payer_id === user.id && intent.status === 'succeeded') {
-        verified = true;
+      if (!intent || intent.payer_id !== user.id || intent.status !== 'succeeded') {
+        return {
+          success: false,
+          error: 'Payment could not be verified or is not completed.',
+        };
       }
-    }
 
-    if (!verified) {
+      if (intent.product_type !== 'digital_subscription') {
+        return {
+          success: false,
+          error: 'Payment intent product type mismatch for business subscription.',
+        };
+      }
+
+      const intentTierId = intent.tier_id || intent.metadata?.tierId;
+      if (intentTierId !== planId) {
+        return {
+          success: false,
+          error: 'Payment intent tier mismatch for selected business plan.',
+        };
+      }
+
+      if (
+        intent.metadata?.businessSlug &&
+        String(intent.metadata.businessSlug) !== businessSlug
+      ) {
+        return {
+          success: false,
+          error: 'Payment intent was initiated for a different business page.',
+        };
+      }
+
+      const { data: tierCfg } = await serviceSupabase
+        .from('monetization_tier_configs')
+        .select('price_minor_monthly, price_minor_annual, currency')
+        .eq('id', planId)
+        .maybeSingle();
+
+      const fallbackPlan = SELLER_PLANS[planId];
+      const isAnnual = Boolean(intent.metadata?.isAnnual);
+      const expectedPriceMinor = isAnnual
+        ? Number(tierCfg?.price_minor_annual ?? fallbackPlan?.priceMinor ?? 0)
+        : Number(tierCfg?.price_minor_monthly ?? fallbackPlan?.priceMinor ?? 0);
+      const expectedCurrency = String(
+        tierCfg?.currency || fallbackPlan?.currency || 'USD'
+      ).toUpperCase();
+
+      if (expectedPriceMinor > 0 && Number(intent.amount_minor) < expectedPriceMinor) {
+        return {
+          success: false,
+          error: 'Payment amount is below the required subscription plan price.',
+        };
+      }
+
+      if (String(intent.currency || '').toUpperCase() !== expectedCurrency) {
+        return {
+          success: false,
+          error: 'Payment currency mismatch for selected business plan.',
+        };
+      }
+
+      const { data: existingOtherBiz } = await serviceSupabase
+        .from('business_subscriptions')
+        .select('business_id')
+        .eq('payment_intent_id', intent.id)
+        .neq('business_id', business.id)
+        .maybeSingle();
+
+      if (existingOtherBiz) {
+        return {
+          success: false,
+          error: 'This payment intent has already been applied to another business.',
+        };
+      }
+
+      verified = true;
+    } else {
       const { data: activeCommSub } = await serviceSupabase
         .from('commercial_subscriptions')
-        .select('id, status')
+        .select('id, status, target_id, tier_id')
         .eq('subscriber_id', user.id)
         .eq('tier_id', planId)
         .eq('status', 'active')
         .maybeSingle();
 
-      if (activeCommSub) {
+      if (
+        activeCommSub &&
+        activeCommSub.tier_id === planId &&
+        (activeCommSub.target_id === business.id || activeCommSub.target_id === user.id)
+      ) {
         verified = true;
       }
     }

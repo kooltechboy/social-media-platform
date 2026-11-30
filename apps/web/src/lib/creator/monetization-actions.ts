@@ -101,7 +101,7 @@ export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorA
   // 2. Authoritative payment verification against payment_intents (zero synthetic credits)
   const { data: intent } = await supabase
     .from('payment_intents')
-    .select('id, payer_id, creator_id, amount_minor, currency, status, selected_provider, provider_transaction_id')
+    .select('id, payer_id, creator_id, product_type, amount_minor, currency, status, selected_provider, provider_transaction_id')
     .eq('id', input.paymentIntentId)
     .maybeSingle();
 
@@ -112,17 +112,31 @@ export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorA
     };
   }
 
+  if (intent.product_type !== 'creator_tip') {
+    return {
+      success: false,
+      error: 'Payment verification failed: payment intent product type is not creator_tip.',
+    };
+  }
+
+  if (!intent.creator_id || intent.creator_id !== targetCreatorId) {
+    return {
+      success: false,
+      error: 'Payment verification failed: creator does not match completed payment.',
+    };
+  }
+
+  if (String(intent.currency || '').toUpperCase() !== currency.toUpperCase()) {
+    return {
+      success: false,
+      error: 'Payment verification failed: tip currency does not match completed payment.',
+    };
+  }
+
   if (Number(intent.amount_minor) !== amountMinor) {
     return {
       success: false,
       error: 'Payment verification failed: tip amount does not match completed payment.',
-    };
-  }
-
-  if (intent.creator_id && intent.creator_id !== targetCreatorId) {
-    return {
-      success: false,
-      error: 'Payment verification failed: creator does not match completed payment.',
     };
   }
 
@@ -134,8 +148,8 @@ export async function tipCreatorAction(input: TipCreatorInput): Promise<CreatorA
     .maybeSingle();
 
   if (existingTx) {
-    revalidatePath('/creator-studio/monetization');
-    revalidatePath('/financial-center');
+    safeRevalidatePath('/creator-studio/monetization');
+    safeRevalidatePath('/financial-center');
     return {
       success: true,
       transactionId: existingTx.id,
@@ -237,7 +251,7 @@ export async function subscribeToCreatorPlanAction(input: SubscribeToPlanInput):
   // 2. Verify completed payment_intent
   const { data: intent } = await supabase
     .from('payment_intents')
-    .select('id, payer_id, creator_id, amount_minor, currency, status, selected_provider, provider_transaction_id')
+    .select('id, payer_id, creator_id, product_type, reference_id, metadata, amount_minor, currency, status, selected_provider, provider_transaction_id')
     .eq('id', input.paymentIntentId)
     .maybeSingle();
 
@@ -248,25 +262,80 @@ export async function subscribeToCreatorPlanAction(input: SubscribeToPlanInput):
     };
   }
 
-  if (Number(intent.amount_minor) !== Number(plan.price_minor)) {
+  if (intent.product_type !== 'digital_subscription') {
     return {
       success: false,
-      error: 'Payment verification failed: plan price does not match completed payment.',
+      error: 'Payment verification failed: payment intent product type is not digital_subscription.',
     };
   }
 
-  if (intent.creator_id && intent.creator_id !== plan.creator_id) {
+  if (!intent.creator_id || intent.creator_id !== plan.creator_id) {
     return {
       success: false,
       error: 'Payment verification failed: creator does not match completed payment.',
     };
   }
 
+  const intentPlanId = intent.reference_id || intent.metadata?.planId;
+  if (intentPlanId !== plan.id) {
+    return {
+      success: false,
+      error: 'Payment verification failed: subscription plan does not match completed payment.',
+    };
+  }
+
+  if (Number(intent.amount_minor) < Number(plan.price_minor)) {
+    return {
+      success: false,
+      error: 'Payment verification failed: payment amount is below plan price.',
+    };
+  }
+
+  if (
+    String(intent.currency || '').toUpperCase() !==
+    String(plan.currency || 'USD').toUpperCase()
+  ) {
+    return {
+      success: false,
+      error: 'Payment verification failed: currency does not match plan currency.',
+    };
+  }
+
+  const providerSubRef = intent.provider_transaction_id || intent.id;
+  const { data: existingSubForIntent } = await supabase
+    .from('subscriptions')
+    .select('id, subscriber_id, creator_subscription_plan_id')
+    .eq('paypal_subscription_id', providerSubRef)
+    .maybeSingle();
+
+  if (
+    existingSubForIntent &&
+    (existingSubForIntent.subscriber_id !== user.id ||
+      existingSubForIntent.creator_subscription_plan_id !== plan.id)
+  ) {
+    return {
+      success: false,
+      error: 'Payment verification failed: payment intent has already been redeemed for another subscription.',
+    };
+  }
+
   const { data: existingTx } = await supabase
     .from('payment_transactions')
-    .select('id')
+    .select('id, payer_id, recipient_id, metadata')
     .eq('payment_intent_id', intent.id)
     .maybeSingle();
+
+  if (
+    existingTx &&
+    (existingTx.payer_id !== user.id ||
+      existingTx.recipient_id !== plan.creator_id ||
+      (existingTx.metadata?.planId && existingTx.metadata.planId !== plan.id))
+  ) {
+    return {
+      success: false,
+      error: 'Payment verification failed: payment intent has already been settled for another target.',
+    };
+  }
 
   const actRes = await activateCreatorFanSubscription(supabase, {
     planId: plan.id,

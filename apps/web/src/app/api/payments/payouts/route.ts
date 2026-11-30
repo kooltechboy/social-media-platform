@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
     const resolvedAmountMinor = Number(rawAmountMinor ?? amount);
     const resolvedProvider = String(provider || payoutMethod || 'paypal').trim().toLowerCase();
     const normalizedCurrency = String(currency || 'USD').trim().toUpperCase();
+    const explicitIdempKey = String(rawIdempKey || '').trim();
 
     if (
       !targetCreator ||
@@ -52,7 +53,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Database service unavailable' }, { status: 503 });
     }
 
-    // 2. Resolve creator_accounts & verify KYC
+    // 2. Idempotency short-circuit FIRST before external calls or balance/ledger mutations
+    if (explicitIdempKey) {
+      const { data: existingPayout } = await supabase
+        .from('payouts')
+        .select('*')
+        .eq('idempotency_key', explicitIdempKey)
+        .maybeSingle();
+
+      if (existingPayout) {
+        return NextResponse.json({
+          success: true,
+          duplicate: true,
+          payout: existingPayout,
+        });
+      }
+    }
+
+    // 3. Resolve creator_accounts & verify KYC
     const { data: creatorAcc, error: creatorErr } = await supabase
       .from('creator_accounts')
       .select('id, profile_id, kyc_status, payout_threshold_minor')
@@ -70,7 +88,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Provision/resolve double-entry ledger accounts via ensure_ledger_account
+    // 4. Provision/resolve double-entry ledger accounts via ensure_ledger_account
     const clearingAccountType =
       resolvedProvider === 'stripe' ? 'stripe_escrow' : 'paypal_escrow';
 
@@ -97,7 +115,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Verify sufficient ledger balance
+    // 5. Verify sufficient ledger balance
     const { data: existingEntries, error: entriesErr } = await supabase
       .from('ledger_entries')
       .select('amount')
@@ -121,50 +139,27 @@ export async function POST(request: NextRequest) {
     }
 
     const idempotencyKey =
-      String(rawIdempKey || '').trim() ||
+      explicitIdempKey ||
       `payout_${creatorAcc.id}_${Date.now()}_${randomUUID().slice(0, 8)}`;
 
-    // 5. Optional live PayPal disbursement when recipientEmail is supplied and adapter configured
-    let providerPayoutId: string | null = null;
-    let payoutState: 'queued' | 'processing' | 'paid' = 'queued';
+    const paypalAdapter =
+      recipientEmail && resolvedProvider === 'paypal' ? new PayPalAdapter() : null;
+    const willExecutePayPal = Boolean(paypalAdapter && paypalAdapter.isConfigured);
+    const initialPayoutState: 'queued' | 'processing' = willExecutePayPal ? 'processing' : 'queued';
 
-    if (recipientEmail && resolvedProvider === 'paypal') {
-      const paypalAdapter = new PayPalAdapter();
-      if (paypalAdapter.isConfigured) {
-        const payoutResult = await paypalAdapter.createPayout({
-          recipientId: creatorAcc.profile_id,
-          recipientEmail: String(recipientEmail).trim(),
-          amountMinor: resolvedAmountMinor,
-          currency: normalizedCurrency,
-          idempotencyKey,
-          note: `TUKUBI creator payout for ${creatorAcc.profile_id}`,
-        });
-
-        if (!payoutResult.success) {
-          return NextResponse.json(
-            { error: payoutResult.errorMessage || 'PayPal payout failed' },
-            { status: 502 }
-          );
-        }
-
-        providerPayoutId = payoutResult.providerPayoutId || null;
-        payoutState = payoutResult.status === 'succeeded' ? 'paid' : 'processing';
-      }
-    }
-
-    // 6. Record PAYOUT transaction in payment_transactions to obtain UUID transaction_id
+    // 6. Reserve funds FIRST in DB (payment_transactions + payouts + debit ledger_entries)
     let ledgerTransactionId = randomUUID();
     const { data: payoutTx } = await supabase
       .from('payment_transactions')
       .insert({
         idempotency_key: idempotencyKey,
         transaction_type: 'PAYOUT',
-        status: payoutState === 'paid' ? 'COMPLETED' : 'PROCESSING',
+        status: 'PROCESSING',
         payer_id: null,
         recipient_id: creatorAcc.profile_id,
         creator_id: creatorAcc.profile_id,
         provider: resolvedProvider,
-        provider_transaction_id: providerPayoutId,
+        provider_transaction_id: null,
         gross_amount_minor: resolvedAmountMinor,
         platform_fee_minor: 0,
         processing_fee_minor: 0,
@@ -184,7 +179,6 @@ export async function POST(request: NextRequest) {
       ledgerTransactionId = payoutTx.id;
     }
 
-    // 7. Insert payout record aligned strictly with 00011_payments_engine.sql schema
     const { data: payoutRecord, error: payoutError } = await supabase
       .from('payouts')
       .insert({
@@ -192,14 +186,29 @@ export async function POST(request: NextRequest) {
         amount_minor: resolvedAmountMinor,
         currency: normalizedCurrency,
         provider: resolvedProvider,
-        provider_payout_id: providerPayoutId,
-        state: payoutState,
+        provider_payout_id: null,
+        state: initialPayoutState,
         ledger_transaction_id: ledgerTransactionId,
         idempotency_key: idempotencyKey,
-        paid_at: payoutState === 'paid' ? new Date().toISOString() : null,
+        paid_at: null,
       })
       .select()
       .single();
+
+    if (payoutError?.code === '23505') {
+      const { data: raceExisting } = await supabase
+        .from('payouts')
+        .select('*')
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+      if (raceExisting) {
+        return NextResponse.json({
+          success: true,
+          duplicate: true,
+          payout: raceExisting,
+        });
+      }
+    }
 
     if (payoutError || !payoutRecord) {
       console.error('[payouts] Payout record insertion failed:', payoutError);
@@ -209,7 +218,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 8. Post balanced double-entry ledger entries (Creator Pending Debit + Clearing Credit = 0)
     const ledger = new LedgerOrchestrator();
     const ledgerPair = ledger.createDoubleEntryPayload({
       transactionId: ledgerTransactionId,
@@ -226,7 +234,88 @@ export async function POST(request: NextRequest) {
       .insert([ledgerPair.debitEntry, ledgerPair.creditEntry]);
 
     if (ledgerError) {
+      await supabase
+        .from('payouts')
+        .update({ state: 'failed' })
+        .eq('id', payoutRecord.id);
       throw new Error(`Ledger entries insertion failed: ${ledgerError.message}`);
+    }
+
+    // 7. Execute external PayPal disbursement AFTER funds are safely debited in ledger
+    if (willExecutePayPal && paypalAdapter) {
+      const payoutResult = await paypalAdapter.createPayout({
+        recipientId: creatorAcc.profile_id,
+        recipientEmail: String(recipientEmail).trim(),
+        amountMinor: resolvedAmountMinor,
+        currency: normalizedCurrency,
+        idempotencyKey,
+        note: `TUKUBI creator payout for ${creatorAcc.profile_id}`,
+      });
+
+      if (!payoutResult.success) {
+        const reversalPair = ledger.createReversalPayload(
+          ledgerTransactionId,
+          ledgerTransactionId,
+          creatorPendingAccId,
+          clearingAccId,
+          resolvedAmountMinor,
+          idempotencyKey,
+          payoutResult.errorMessage || 'PayPal payout failed',
+          normalizedCurrency
+        );
+
+        await supabase
+          .from('ledger_entries')
+          .insert([reversalPair.debitEntry, reversalPair.creditEntry]);
+
+        await supabase
+          .from('payouts')
+          .update({ state: 'failed' })
+          .eq('id', payoutRecord.id);
+
+        await supabase
+          .from('payment_transactions')
+          .update({ status: 'FAILED', updated_at: new Date().toISOString() })
+          .eq('id', ledgerTransactionId);
+
+        return NextResponse.json(
+          { error: payoutResult.errorMessage || 'PayPal payout failed' },
+          { status: 502 }
+        );
+      }
+
+      const finalState: 'paid' | 'processing' =
+        payoutResult.status === 'succeeded' ? 'paid' : 'processing';
+      const paidAt = finalState === 'paid' ? new Date().toISOString() : null;
+      const providerPayoutId = payoutResult.providerPayoutId || null;
+
+      await supabase
+        .from('payouts')
+        .update({
+          provider_payout_id: providerPayoutId,
+          state: finalState,
+          paid_at: paidAt,
+        })
+        .eq('id', payoutRecord.id);
+
+      await supabase
+        .from('payment_transactions')
+        .update({
+          provider_transaction_id: providerPayoutId,
+          status: finalState === 'paid' ? 'COMPLETED' : 'PROCESSING',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', ledgerTransactionId);
+
+      return NextResponse.json({
+        success: true,
+        payout: {
+          ...payoutRecord,
+          provider_payout_id: providerPayoutId,
+          state: finalState,
+          paid_at: paidAt,
+        },
+      });
     }
 
     return NextResponse.json({

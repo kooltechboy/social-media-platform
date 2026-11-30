@@ -11,6 +11,7 @@ import {
   BUSINESS_SYNCED_TIERS,
   activateCreatorFanSubscription,
   activatePlatformSubscription,
+  fulfillCapturedSubscriptionIntent,
   parseSubscriptionCustomId,
   resolveCreatorTierCode,
   resolveOwnedBusinessId,
@@ -209,6 +210,11 @@ export async function POST(
                     })
                     .eq('id', campaign.id);
                 }
+              } else if (
+                intent.reference_type === 'subscription' ||
+                intent.product_type === 'digital_subscription'
+              ) {
+                await fulfillCapturedSubscriptionIntent(supabase, intent, { captureId });
               }
             }
           }
@@ -224,6 +230,7 @@ export async function POST(
               tierId: parsed.tierId,
               userId: parsed.userId,
               providerSubscriptionId: subId,
+              providerPlanId: resource.plan_id,
               provider: 'paypal',
               businessId: parsed.businessId,
               periodStart: resource.start_time,
@@ -235,6 +242,7 @@ export async function POST(
               planId: parsed.planId,
               userId: parsed.userId,
               providerSubscriptionId: subId,
+              providerPlanId: resource.plan_id,
               provider: 'paypal',
               periodEnd: resource.billing_info?.next_billing_time,
               idempotencyKey: `sub_act_${subId}`,

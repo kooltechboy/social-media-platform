@@ -107,13 +107,19 @@ export async function POST(request: NextRequest) {
       itemDescription = `Creator Plan: ${plan.name}`;
     } else if (productType === 'creator_tip') {
       // Direct Fan Tip
+      if (!rawCreatorId || typeof rawCreatorId !== 'string' || !rawCreatorId.trim()) {
+        return NextResponse.json({ error: 'Creator ID is required for creator tips.' }, { status: 400 });
+      }
+      if (rawCreatorId.trim() === user.id) {
+        return NextResponse.json({ error: 'You cannot tip yourself.' }, { status: 400 });
+      }
       const tip = Number(tipAmountMinor);
       if (!Number.isSafeInteger(tip) || tip < 100) {
         return NextResponse.json({ error: 'Tip must be at least $1.00 (100 minor units)' }, { status: 400 });
       }
       grossAmountMinor = tip;
       resolvedCurrency = (body.currency || 'USD').toUpperCase();
-      resolvedCreatorId = rawCreatorId || null;
+      resolvedCreatorId = rawCreatorId.trim();
       resolvedProductType = 'creator_tip';
       itemDescription = 'Creator Fan Tip';
     } else if (campaignId || productType === 'business_ad') {
