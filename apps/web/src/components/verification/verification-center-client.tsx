@@ -22,6 +22,12 @@ import {
   submitVerificationRequestAction,
   type VerificationCategory,
 } from '../../lib/verification/actions';
+import {
+  formatTriggerReason,
+  formatVerificationDate,
+  getSafeHttpsUrl,
+  getVerificationStatusPillClass,
+} from '../../lib/verification/formatters';
 
 export interface VerificationProfileSummary {
   id: string;
@@ -91,40 +97,9 @@ const TIER_DISPLAY_NAMES: Record<string, string> = {
   enterprise: 'Enterprise',
 };
 
-function getSafeHttpsUrl(raw: string): string | null {
-  try {
-    const parsed = new URL(raw.trim());
-    return parsed.protocol === 'https:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-function formatTriggerReason(reason: string): string {
-  if (reason === 'handle_change_rereview') return 'Handle Change Re-Review';
-  if (reason === 'display_name_rereview') return 'Display Name Re-Review';
-  return 'Applicant Request';
-}
-
 function formatStatusLabel(status: string): string {
   if (status === 'resubmission_required') return 'Resubmission Required';
   return status.charAt(0).toUpperCase() + status.slice(1);
-}
-
-function getStatusPillClass(status: string): string {
-  switch (status) {
-    case 'approved':
-      return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
-    case 'pending':
-      return 'bg-brand-goldenHour/15 border-brand-goldenHour/40 text-brand-goldenHour';
-    case 'resubmission_required':
-      return 'bg-orange-500/15 border-orange-500/40 text-orange-300';
-    case 'rejected':
-    case 'revoked':
-      return 'bg-rose-500/15 border-rose-500/40 text-rose-300';
-    default:
-      return 'bg-slate-800 border-slate-700 text-slate-300';
-  }
 }
 
 export default function VerificationCenterClient({
@@ -305,7 +280,7 @@ export default function VerificationCenterClient({
                 Verified Since
               </span>
               <span className="font-bold text-brand-sandstone">
-                {new Date(profile.verified_at).toLocaleDateString()}
+                {formatVerificationDate(profile.verified_at)}
               </span>
             </div>
           )}
@@ -644,7 +619,7 @@ export default function VerificationCenterClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${getStatusPillClass(req.status)}`}
+                        className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${getVerificationStatusPillClass(req.status)}`}
                       >
                         {formatStatusLabel(req.status)}
                       </span>
@@ -654,7 +629,7 @@ export default function VerificationCenterClient({
                       </span>
                     </div>
                     <span className="text-[11px] text-brand-sandstone/50">
-                      {new Date(req.created_at).toLocaleDateString()}
+                      {formatVerificationDate(req.created_at)}
                     </span>
                   </div>
 

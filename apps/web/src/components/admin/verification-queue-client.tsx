@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState, useTransition } from 'react';
+import React, { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -22,6 +22,12 @@ import {
   type VerificationCategory,
   type VerificationDecision,
 } from '../../lib/verification/actions';
+import {
+  formatTriggerReason,
+  formatVerificationDateTime,
+  getSafeHttpsUrl,
+  getVerificationStatusPillClass,
+} from '../../lib/verification/formatters';
 
 export interface AdminVerificationRequestRow {
   id: string;
@@ -96,37 +102,6 @@ const CATEGORY_OPTIONS: Array<{ value: VerificationCategory; label: string }> = 
   { value: 'other', label: 'Other' },
 ];
 
-function parseSafeHttpsUrl(raw: string): string | null {
-  try {
-    const parsed = new URL(raw.trim());
-    return parsed.protocol === 'https:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-function formatTriggerLabel(reason: string): string {
-  if (reason === 'handle_change_rereview') return 'Handle Change Re-Review';
-  if (reason === 'display_name_rereview') return 'Display Name Re-Review';
-  return 'Applicant Request';
-}
-
-function getStatusPillClass(status: string): string {
-  switch (status) {
-    case 'approved':
-      return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
-    case 'pending':
-      return 'bg-brand-goldenHour/15 border-brand-goldenHour/40 text-brand-goldenHour';
-    case 'resubmission_required':
-      return 'bg-orange-500/15 border-orange-500/40 text-orange-300';
-    case 'rejected':
-    case 'revoked':
-      return 'bg-rose-500/15 border-rose-500/40 text-rose-300';
-    default:
-      return 'bg-slate-800 border-slate-700 text-slate-300';
-  }
-}
-
 export default function VerificationQueueClient({
   initialRequests,
   recentProfiles,
@@ -136,6 +111,9 @@ export default function VerificationQueueClient({
   const [isPending, startTransition] = useTransition();
 
   const [requests, setRequests] = useState<AdminVerificationRequestRow[]>(initialRequests);
+  useEffect(() => {
+    setRequests(initialRequests);
+  }, [initialRequests]);
   const [activeTab, setActiveTab] = useState<QueueTab>('pending');
   const [queueSearch, setQueueSearch] = useState<string>('');
   const [notesByRequestId, setNotesByRequestId] = useState<Record<string, string>>({});
@@ -648,7 +626,7 @@ export default function VerificationQueueClient({
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${getStatusPillClass(req.status)}`}
+                          className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${getVerificationStatusPillClass(req.status)}`}
                         >
                           {req.status.replace('_', ' ').toUpperCase()}
                         </span>
@@ -656,7 +634,7 @@ export default function VerificationQueueClient({
                           {req.target_type === 'business' ? 'Business Page' : 'Profile'}
                         </span>
                         <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-sunsetPurple/20 border border-brand-sunsetPurple/40 text-purple-200">
-                          {formatTriggerLabel(req.trigger_reason)}
+                          {formatTriggerReason(req.trigger_reason)}
                         </span>
                         <span className="text-[11px] text-brand-caribbeanSea font-bold">
                           {req.category}
@@ -675,7 +653,7 @@ export default function VerificationQueueClient({
                           {req.full_legal_name || 'Not specified'}
                         </strong>{' '}
                         · Requested by @{req.requester?.username || req.requester_id.slice(0, 8)} ·{' '}
-                        {new Date(req.created_at).toLocaleString()}
+                        {formatVerificationDateTime(req.created_at)}
                       </p>
                     </div>
                   </div>
@@ -693,7 +671,7 @@ export default function VerificationQueueClient({
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {req.evidence_links.map((rawUrl, idx) => {
-                          const safeUrl = parseSafeHttpsUrl(rawUrl);
+                          const safeUrl = getSafeHttpsUrl(rawUrl);
                           if (!safeUrl) {
                             return (
                               <span

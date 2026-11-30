@@ -1678,10 +1678,19 @@ describe('Sub-Project 4 Task 2 — Self-Serve Verification Actions/Page & Admin 
                 }),
               }),
               update: (payload: any) => ({
-                eq: async () => {
-                  reqRow = { ...reqRow, ...payload };
-                  return { error: null };
-                },
+                eq: (_col1: string, idVal: string) => ({
+                  eq: (_col2: string, statusVal: string) => ({
+                    select: () => ({
+                      maybeSingle: async () => {
+                        if (reqRow.id !== idVal || reqRow.status !== statusVal) {
+                          return { data: null, error: null };
+                        }
+                        reqRow = { ...reqRow, ...payload };
+                        return { data: { id: reqRow.id }, error: null };
+                      },
+                    }),
+                  }),
+                }),
               }),
             };
           }
@@ -1882,7 +1891,275 @@ describe('Sub-Project 4 Task 2 — Self-Serve Verification Actions/Page & Admin 
       expect(queueClientSrc).toContain('adminSetBlueStarStatusAction');
       expect(queueClientSrc).toContain('Handle Re-Reviews');
       expect(queueClientSrc).toContain('min-h-[44px]');
-      expect(queueClientSrc).toContain("protocol === 'https:'");
+      expect(queueClientSrc).toContain('useEffect');
+      expect(queueClientSrc).toContain('../../lib/verification/formatters');
+      expect(queueClientSrc).not.toMatch(/function\s+(parseSafeHttpsUrl|getSafeHttpsUrl|getStatusPillClass)/);
+
+      const centerClientSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/src/components/verification/verification-center-client.tsx'),
+        'utf8'
+      );
+      expect(centerClientSrc).toContain('../../lib/verification/formatters');
+      expect(centerClientSrc).not.toMatch(/function\s+(getSafeHttpsUrl|formatTriggerReason|getStatusPillClass)/);
+    });
+  });
+
+  describe('4. Reviewer Audit Fixes — Standing Enforcement, Shared Formatters & Concurrency Guard', () => {
+    it('blocks suspended accounts.status in both submitVerificationRequestAction and application grantVerification (profile & business)', async () => {
+      const { grantVerification, isAccountStandingGood } = await import(
+        '../../apps/web/src/lib/verification/blue-star-service'
+      );
+      expect(typeof isAccountStandingGood).toBe('function');
+
+      let accountStatus = 'suspended';
+      let insertedRequests = 0;
+      let profileUpdates = 0;
+      let bizUpdates = 0;
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'u-acct-susp',
+                      username: 'restricted_user',
+                      display_name: 'Restricted User',
+                      status: 'active',
+                      is_verified: false,
+                      is_official: false,
+                      verification_source: 'none',
+                      verification_category: null,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: async () => {
+                  profileUpdates += 1;
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'businesses') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'biz-susp-owner',
+                      owner_id: 'u-acct-susp',
+                      is_verified: false,
+                      verification_source: 'none',
+                      deleted_at: null,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: async () => {
+                  bizUpdates += 1;
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === 'accounts') {
+            return {
+              select: () => ({
+                or: () => ({
+                  maybeSingle: async () => ({ data: { status: accountStatus }, error: null }),
+                }),
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { status: accountStatus }, error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === 'verification_requests') {
+            return {
+              insert: async () => {
+                insertedRequests += 1;
+                return { error: null };
+              },
+            };
+          }
+          return { update: () => ({ eq: async () => ({ error: null }) }) };
+        },
+      };
+
+      expect(await isAccountStandingGood(mockSupabase as any, 'u-acct-susp')).toBe(false);
+
+      // 1. Application grantVerification blocked for profile & business when account is suspended
+      const profGrant = await grantVerification(mockSupabase as any, {
+        targetType: 'profile',
+        targetId: 'u-acct-susp',
+        source: 'application',
+        verifiedBy: 'admin-1',
+        category: 'creator',
+      });
+      expect(profGrant.granted).toBe(false);
+      expect(profGrant.reason).toMatch(/suspended|banned|disabled/i);
+
+      const bizGrant = await grantVerification(mockSupabase as any, {
+        targetType: 'business',
+        targetId: 'biz-susp-owner',
+        source: 'application',
+        verifiedBy: 'admin-1',
+      });
+      expect(bizGrant.granted).toBe(false);
+      expect(bizGrant.reason).toMatch(/standing/i);
+      expect(profileUpdates).toBe(0);
+      expect(bizUpdates).toBe(0);
+
+      // 2. submitVerificationRequestAction blocked before insert
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({
+          id: 'u-acct-susp',
+          email: 'r@tukubi.com',
+          username: 'restricted_user',
+          displayName: 'Restricted User',
+        }),
+        getAuthorizedUser: async () => ({ user: null, isLoggedIn: true, isAuthorized: false, role: 'user' }),
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+
+      const { submitVerificationRequestAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      const submitRes = await submitVerificationRequestAction({
+        targetType: 'profile',
+        category: 'creator',
+        fullLegalName: 'Restricted User',
+        statement: 'Attempting to submit an application while accounts status is suspended.',
+        evidenceLinks: ['https://example.com/press'],
+      });
+      expect(submitRes.success).toBe(false);
+      expect(submitRes.error).toMatch(/restrictions or suspensions/i);
+      expect(insertedRequests).toBe(0);
+    });
+
+    it('exports getSafeHttpsUrl, formatTriggerReason, and getVerificationStatusPillClass from formatters.ts cleanly', async () => {
+      const {
+        getSafeHttpsUrl,
+        formatTriggerReason,
+        getVerificationStatusPillClass,
+        formatVerificationDate,
+      } = await import('../../apps/web/src/lib/verification/formatters');
+
+      expect(getSafeHttpsUrl('https://tukubi.com/news')).toBe('https://tukubi.com/news');
+      expect(getSafeHttpsUrl('http://tukubi.com/news')).toBeNull();
+      expect(getSafeHttpsUrl('javascript:alert(1)')).toBeNull();
+      expect(getSafeHttpsUrl('not a url')).toBeNull();
+
+      expect(formatTriggerReason('handle_change_rereview')).toBe('Handle Change Re-Review');
+      expect(formatTriggerReason('display_name_rereview')).toBe('Display Name Re-Review');
+      expect(formatTriggerReason('applicant_request')).toBe('Applicant Request');
+
+      expect(getVerificationStatusPillClass('approved')).toContain('emerald');
+      expect(getVerificationStatusPillClass('pending')).toContain('goldenHour');
+      expect(getVerificationStatusPillClass('resubmission_required')).toContain('orange');
+      expect(getVerificationStatusPillClass('rejected')).toContain('rose');
+      expect(getVerificationStatusPillClass('revoked')).toContain('rose');
+
+      expect(formatVerificationDate('2026-11-29T23:55:00.000Z')).toBe('Nov 29, 2026');
+    });
+
+    it('rejects concurrent reviewVerificationRequestAction cleanly via optimistic status guard without mutating profile', async () => {
+      let profileUpdates = 0;
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'verification_requests') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'req-race-1',
+                      requester_id: 'u-race',
+                      target_type: 'profile',
+                      target_id: 'u-race',
+                      category: 'creator',
+                      status: 'pending',
+                      trigger_reason: 'applicant_request',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    select: () => ({
+                      maybeSingle: async () => ({
+                        // Simulate concurrent reviewer already transitioned row
+                        data: null,
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'u-race',
+                      status: 'active',
+                      is_verified: false,
+                      is_official: false,
+                      verification_source: 'none',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: async () => {
+                  profileUpdates += 1;
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          return { insert: async () => ({ error: null }) };
+        },
+      };
+
+      vi.doMock('../../apps/web/src/lib/supabase/server', () => ({
+        getCurrentUser: async () => ({ id: 'admin-2', username: 'admin2', displayName: 'Admin 2', email: 'a2@t.com' }),
+        getAuthorizedUser: async () => ({
+          user: { id: 'admin-2', username: 'admin2', displayName: 'Admin 2', email: 'a2@t.com', role: 'admin' },
+          isLoggedIn: true,
+          isAuthorized: true,
+          role: 'admin',
+        }),
+        createServiceSupabaseClient: async () => mockSupabase,
+      }));
+
+      const { reviewVerificationRequestAction } = await import(
+        '../../apps/web/src/lib/verification/actions'
+      );
+
+      const raceRes = await reviewVerificationRequestAction({
+        requestId: 'req-race-1',
+        decision: 'approved',
+        decisionNote: 'Approving request',
+      });
+      expect(raceRes.success).toBe(false);
+      expect(raceRes.error).toMatch(/already processed|concurrent|updated/i);
+      expect(profileUpdates).toBe(0);
     });
   });
 });

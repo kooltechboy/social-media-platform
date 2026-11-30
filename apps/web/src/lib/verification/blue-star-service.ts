@@ -122,7 +122,7 @@ async function safeUpdateEq(
   }
 }
 
-async function isAccountStandingGood(supabase: any, userId: string): Promise<boolean> {
+export async function isAccountStandingGood(supabase: any, userId: string): Promise<boolean> {
   if (!hasFrom(supabase) || !userId) return true;
   try {
     const ref = supabase.from('accounts');
@@ -207,7 +207,10 @@ export async function grantVerification(
       return { granted: false, reason: 'Profile is suspended, banned, or deactivated' };
     }
 
-    if (params.source === 'subscription' && !(await isAccountStandingGood(supabase, params.targetId))) {
+    if (
+      (params.source === 'subscription' || params.source === 'application') &&
+      !(await isAccountStandingGood(supabase, params.targetId))
+    ) {
       return { granted: false, reason: 'Account is suspended, banned, or disabled' };
     }
 
@@ -270,22 +273,25 @@ export async function grantVerification(
         reason: 'Existing merit or admin verification preserved',
       };
     }
+  }
 
-    if (business.owner_id) {
-      const { data: ownerProfile } = await safeSelectMaybeSingle(
-        supabase,
-        'profiles',
-        'id, status',
-        'id',
-        business.owner_id
-      );
-      if (
-        (ownerProfile &&
-          INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase())) ||
-        !(await isAccountStandingGood(supabase, business.owner_id))
-      ) {
-        return { granted: false, reason: 'Business owner is not in good standing' };
-      }
+  if (
+    (params.source === 'subscription' || params.source === 'application') &&
+    business.owner_id
+  ) {
+    const { data: ownerProfile } = await safeSelectMaybeSingle(
+      supabase,
+      'profiles',
+      'id, status',
+      'id',
+      business.owner_id
+    );
+    if (
+      (ownerProfile &&
+        INELIGIBLE_PROFILE_STATUSES.has(String(ownerProfile.status || 'active').toLowerCase())) ||
+      !(await isAccountStandingGood(supabase, business.owner_id))
+    ) {
+      return { granted: false, reason: 'Business owner is not in good standing' };
     }
   }
 

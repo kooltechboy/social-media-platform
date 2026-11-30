@@ -8,6 +8,7 @@ import {
 } from '../supabase/server';
 import {
   grantVerification,
+  isAccountStandingGood,
   revokeVerification,
   type VerificationTargetType,
 } from './blue-star-service';
@@ -221,6 +222,13 @@ export async function submitVerificationRequestAction(
     };
   }
 
+  if (!(await isAccountStandingGood(supabase, user.id))) {
+    return {
+      success: false,
+      error: 'Accounts with active restrictions or suspensions are not eligible for verification.',
+    };
+  }
+
   let targetId = user.id;
 
   if (input.targetType === 'profile') {
@@ -334,7 +342,9 @@ export async function reviewVerificationRequestAction(
 
   const { data: existing, error: fetchErr } = await supabase
     .from('verification_requests')
-    .select('id, requester_id, target_type, target_id, category, status, trigger_reason')
+    .select(
+      'id, requester_id, target_type, target_id, category, status, trigger_reason, reviewed_by, reviewed_at, decision_note'
+    )
     .eq('id', requestId)
     .maybeSingle();
 
@@ -350,6 +360,35 @@ export async function reviewVerificationRequestAction(
     };
   }
 
+  const nowIso = new Date().toISOString();
+  const { data: claimed, error: updateErr } = await supabase
+    .from('verification_requests')
+    .update({
+      status: input.decision,
+      reviewed_by: auth.user.id,
+      reviewed_at: nowIso,
+      decision_note: decisionNote || null,
+      updated_at: nowIso,
+    })
+    .eq('id', requestId)
+    .eq('status', existing.status)
+    .select('id')
+    .maybeSingle();
+
+  if (updateErr) {
+    return {
+      success: false,
+      error: updateErr.message || 'Failed to update verification request status.',
+    };
+  }
+
+  if (!claimed) {
+    return {
+      success: false,
+      error: 'This verification request was already processed by another reviewer.',
+    };
+  }
+
   if (input.decision === 'approved') {
     const grantRes = await grantVerification(supabase, {
       targetType: existing.target_type,
@@ -359,6 +398,19 @@ export async function reviewVerificationRequestAction(
       category: existing.category,
     });
     if (!grantRes.granted) {
+      await supabase
+        .from('verification_requests')
+        .update({
+          status: existing.status,
+          reviewed_by: existing.reviewed_by ?? null,
+          reviewed_at: existing.reviewed_at ?? null,
+          decision_note: existing.decision_note ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+        .eq('status', input.decision)
+        .select('id')
+        .maybeSingle();
       return {
         success: false,
         error: grantRes.reason || 'Failed to grant Blue Star verification.',
@@ -371,30 +423,24 @@ export async function reviewVerificationRequestAction(
       preserveOfficial: true,
     });
     if (!revokeRes.revoked) {
+      await supabase
+        .from('verification_requests')
+        .update({
+          status: existing.status,
+          reviewed_by: existing.reviewed_by ?? null,
+          reviewed_at: existing.reviewed_at ?? null,
+          decision_note: existing.decision_note ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+        .eq('status', input.decision)
+        .select('id')
+        .maybeSingle();
       return {
         success: false,
         error: revokeRes.reason || 'Failed to revoke Blue Star verification.',
       };
     }
-  }
-
-  const nowIso = new Date().toISOString();
-  const { error: updateErr } = await supabase
-    .from('verification_requests')
-    .update({
-      status: input.decision,
-      reviewed_by: auth.user.id,
-      reviewed_at: nowIso,
-      decision_note: decisionNote || null,
-      updated_at: nowIso,
-    })
-    .eq('id', requestId);
-
-  if (updateErr) {
-    return {
-      success: false,
-      error: updateErr.message || 'Failed to update verification request status.',
-    };
   }
 
   await recordAuditLog(
