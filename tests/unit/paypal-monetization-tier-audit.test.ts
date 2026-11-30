@@ -2359,9 +2359,10 @@ describe('Sub-Project 3 Task 3 — PayPal Return Sync UI, Self-Serve Upgrade Dra
         path.resolve(process.cwd(), 'apps/web/src/components/financial-center/paypal-return-sync.tsx'),
         'utf8'
       );
-      expect(source).toContain('useRef(false)');
+      expect(source).toContain('lastTriggeredKeyRef');
       expect(source).toContain('router.refresh()');
       expect(source).toContain('role="alert"');
+      expect(source).toContain('[mode, intentId, token, subscriptionId, returnStatus, router]');
     });
   });
 
@@ -2455,6 +2456,57 @@ describe('Sub-Project 3 Task 3 — PayPal Return Sync UI, Self-Serve Upgrade Dra
         ok: false,
         error: 'Tier configuration not found',
       });
+    });
+
+    it('rejects non-HTTPS and non-PayPal approvalUrl values while allowing official PayPal origins', async () => {
+      const { startPayPalSubscriptionCheckout } = await import(
+        '../../apps/web/src/lib/payments/client-subscription-checkout'
+      );
+
+      const invalidUrls = [
+        'javascript:alert(1)',
+        'http://www.paypal.com/webapps/billing/subscriptions?ba_token=BA-123',
+        'https://evil.example/checkout',
+        'https://notpaypal.com/checkout',
+      ];
+
+      for (const badUrl of invalidUrls) {
+        const badFetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ success: true, approvalUrl: badUrl }),
+        } as Response);
+
+        const res = await startPayPalSubscriptionCheckout(
+          { tierId: 'seller_pro', origin: 'https://tukubi.app' },
+          badFetch
+        );
+        expect(res).toEqual({
+          ok: false,
+          error: 'Invalid PayPal approval URL.',
+        });
+      }
+
+      const validUrls = [
+        'https://www.paypal.com/webapps/billing/subscriptions?ba_token=BA-LIVE',
+        'https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-SBX',
+        'https://paypal.com/checkoutnow?token=ORD-1',
+      ];
+
+      for (const goodUrl of validUrls) {
+        const goodFetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ success: true, approvalUrl: goodUrl }),
+        } as Response);
+
+        const res = await startPayPalSubscriptionCheckout(
+          { tierId: 'creator_pro', origin: 'https://tukubi.app' },
+          goodFetch
+        );
+        expect(res).toEqual({
+          ok: true,
+          approvalUrl: goodUrl,
+        });
+      }
     });
 
     it('wires BusinessTierModal paid plans to PayPal checkout while keeping business_free on upgradeSellerPlanAction', () => {

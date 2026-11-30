@@ -54,9 +54,29 @@ export async function startPayPalSubscriptionCheckout(
       };
     }
 
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(String(data.approvalUrl));
+    } catch {
+      return {
+        ok: false,
+        error: 'Invalid PayPal approval URL.',
+      };
+    }
+
+    const hostname = parsedUrl.hostname.toLowerCase();
+    const isAllowedPayPalHost =
+      hostname === 'paypal.com' || hostname.endsWith('.paypal.com');
+    if (parsedUrl.protocol !== 'https:' || !isAllowedPayPalHost) {
+      return {
+        ok: false,
+        error: 'Invalid PayPal approval URL.',
+      };
+    }
+
     return {
       ok: true,
-      approvalUrl: String(data.approvalUrl),
+      approvalUrl: parsedUrl.toString(),
       providerSubscriptionId:
         typeof data.providerSubscriptionId === 'string'
           ? data.providerSubscriptionId

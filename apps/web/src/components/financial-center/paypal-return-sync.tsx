@@ -118,10 +118,22 @@ export async function executePayPalReturnSync(
   }
 }
 
-export default function PaypalReturnSync(props: PaypalReturnSyncProps) {
+export default function PaypalReturnSync({
+  mode,
+  intentId,
+  token,
+  subscriptionId,
+  returnStatus,
+}: PaypalReturnSyncProps) {
   const router = useRouter();
-  const hasTriggeredRef = useRef(false);
-  const action = resolvePayPalReturnAction(props);
+  const lastTriggeredKeyRef = useRef<string | null>(null);
+  const action = resolvePayPalReturnAction({
+    mode,
+    intentId,
+    token,
+    subscriptionId,
+    returnStatus,
+  });
 
   const [dismissed, setDismissed] = useState(false);
   const [syncState, setSyncState] = useState<'idle' | 'loading' | 'success' | 'error'>(
@@ -138,22 +150,36 @@ export default function PaypalReturnSync(props: PaypalReturnSyncProps) {
   );
 
   useEffect(() => {
-    if (action.type !== 'capture' && action.type !== 'subscription') {
+    const currentAction = resolvePayPalReturnAction({
+      mode,
+      intentId,
+      token,
+      subscriptionId,
+      returnStatus,
+    });
+    if (currentAction.type !== 'capture' && currentAction.type !== 'subscription') {
       return;
     }
-    if (hasTriggeredRef.current) {
-      return;
-    }
-    hasTriggeredRef.current = true;
 
+    const actionKey =
+      currentAction.type === 'capture'
+        ? `capture:${currentAction.payload.intentId}:${currentAction.payload.token}`
+        : `subscription:${currentAction.payload.subscriptionId}`;
+
+    if (lastTriggeredKeyRef.current === actionKey) {
+      return;
+    }
+    lastTriggeredKeyRef.current = actionKey;
+
+    setDismissed(false);
     setSyncState('loading');
     setMessage(
-      action.type === 'capture'
+      currentAction.type === 'capture'
         ? 'Verifying your PayPal payment...'
         : 'Confirming your PayPal subscription...'
     );
 
-    void executePayPalReturnSync(action).then((result) => {
+    void executePayPalReturnSync(currentAction).then((result) => {
       if (result.status === 'success') {
         setSyncState('success');
         setMessage(result.message);
@@ -163,7 +189,7 @@ export default function PaypalReturnSync(props: PaypalReturnSyncProps) {
         setMessage(result.message);
       }
     });
-  }, [action, router]);
+  }, [mode, intentId, token, subscriptionId, returnStatus, router]);
 
   if (dismissed) {
     return null;
