@@ -85,7 +85,7 @@ export default async function RootPage(props: RootPageProps) {
           .limit(2),
         supabase
           .from('profiles')
-          .select('id, display_name, username, avatar_url, is_verified, origin_country_iso')
+          .select('id, display_name, username, avatar_url, is_verified, is_official, origin_country_iso')
           .neq('id', user.id)
           .order('is_verified', { ascending: false })
           .limit(6),

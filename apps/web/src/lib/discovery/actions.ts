@@ -715,7 +715,7 @@ export async function fetchPeopleYouMayKnowAction(params?: {
     // 2. Query candidate profiles
     let query = supabase
       .from('profiles')
-      .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, account_type, status, is_private')
+      .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, is_official, account_type, status, is_private')
       .eq('is_private', false)
       .neq('status', 'suspended')
       .limit(50);
@@ -886,7 +886,7 @@ export async function fetchFriendsOverviewAction(params?: {
     if (allProfileIds.length > 0) {
       const { data: profilesData } = await supabase
         .from('profiles')
-        .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, account_type, messaging_permission')
+        .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, is_official, account_type, messaging_permission')
         .in('id', allProfileIds);
 
       const relationshipBatch = await getRelationshipBatchAction(allProfileIds);
@@ -976,7 +976,7 @@ export async function fetchMembersDirectoryAction(params?: {
   try {
     let query = supabase
       .from('profiles')
-      .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, account_type, messaging_permission, status, is_private, updated_at', { count: 'exact' })
+      .select('id, display_name, username, avatar_url, bio, country, island, city, is_verified, is_official, account_type, messaging_permission, status, is_private, updated_at', { count: 'exact' })
       .eq('is_private', false)
       .neq('status', 'suspended')
       .order('is_verified', { ascending: false })

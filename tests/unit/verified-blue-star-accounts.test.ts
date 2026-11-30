@@ -2322,6 +2322,18 @@ describe('Sub-Project 4 Task 3 — Web & Mobile BlueStarBadge & Gold OfficialBad
     expect(homeRailSrc).toContain('<OfficialBadge');
     expect(homeRailSrc).not.toContain('<CheckCircle');
 
+    const homePageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/app/page.tsx'),
+      'utf8'
+    );
+    expect(homePageSrc).toContain('is_verified, is_official, origin_country_iso');
+
+    const discoveryActionsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'apps/web/src/lib/discovery/actions.ts'),
+      'utf8'
+    );
+    expect(discoveryActionsSrc).toContain('is_verified, is_official, account_type');
+
     const adminUsersSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'apps/web/src/app/admin/users/page.tsx'),
       'utf8'
