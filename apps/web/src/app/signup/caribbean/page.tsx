@@ -63,7 +63,13 @@ export default function SignupCaribbeanPage() {
   };
 
   return (
-    <GatewayShell activeIslandIso={selectedTerritory?.iso}>
+    <GatewayShell
+      activeIslandIso={selectedTerritory?.iso}
+      onSelectIsland={(iso) => {
+        const found = CARIBBEAN_TERRITORIES.find((t) => t.iso === iso);
+        if (found) setSelectedTerritory(found);
+      }}
+    >
       <GatewayCard>
         <StepProgress currentStep={2} totalSteps={5} backHref="/signup" />
 

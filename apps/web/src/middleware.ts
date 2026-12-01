@@ -27,6 +27,7 @@ const PUBLIC_EXEMPT_ROUTES = [
   '/auth/callback',
   '/api/auth/check-username',
   '/api/v1/health',
+  '/api/v1/network/territory-stats',
   '/api/webhooks/stripe',
   '/api/payments/providers',
   '/api/oembed',

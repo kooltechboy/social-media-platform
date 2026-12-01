@@ -75,7 +75,10 @@ export default function OnboardingPage() {
   };
 
   return (
-    <GatewayShell activeIslandIso={originIso || undefined}>
+    <GatewayShell
+      activeIslandIso={originIso || undefined}
+      onSelectIsland={(iso) => setOriginIso(iso)}
+    >
       <GatewayCard>
         <div className="mb-5">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#0E7490] mb-1">

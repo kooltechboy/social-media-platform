@@ -11,6 +11,7 @@ import { TukubiLogo } from '../brand/tukubi-logo';
 interface GatewayShellProps {
   children: React.ReactNode;
   activeIslandIso?: string;
+  onSelectIsland?: (iso: string) => void;
 }
 
 const CULTURAL_DESTINATIONS = [
@@ -25,7 +26,7 @@ const CULTURAL_DESTINATIONS = [
   { city: 'London', color: '#FFC857' },
 ];
 
-export function GatewayShell({ children, activeIslandIso }: GatewayShellProps) {
+export function GatewayShell({ children, activeIslandIso, onSelectIsland }: GatewayShellProps) {
   return (
     <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#07223B] text-[#FFFDF9] relative overflow-x-hidden selection:bg-[#FF7A59]/30">
       {/* ── Lush Caribbean Sunlit Coastline Backdrop (Shared with /login) ── */}
@@ -57,7 +58,7 @@ export function GatewayShell({ children, activeIslandIso }: GatewayShellProps) {
         </div>
 
         {/* Zone B: Dedicated Unobstructed Interactive Caribbean & Diaspora Map */}
-        <CaribbeanMapCanvas highlightIso={activeIslandIso} />
+        <CaribbeanMapCanvas highlightIso={activeIslandIso} onSelectIsland={onSelectIsland} />
 
         {/* Zone C: Bottom Editorial Headline & Cultural Strip */}
         <div className="space-y-4 max-w-2xl">
