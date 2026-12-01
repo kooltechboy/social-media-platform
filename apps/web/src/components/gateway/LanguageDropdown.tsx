@@ -65,9 +65,9 @@ export function LanguageDropdown({ className = '', variant = 'pill' }: LanguageD
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`inline-flex items-center gap-2 transition-all ${
+        className={`inline-flex items-center gap-2 min-h-[40px] transition-all cursor-pointer ${
           variant === 'pill'
-            ? 'px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-cyan-400/20 text-xs sm:text-sm font-medium text-slate-200 hover:text-white backdrop-blur-md'
+            ? 'px-4 py-2 rounded-full bg-white/[0.12] hover:bg-white/[0.2] border border-white/25 text-xs sm:text-sm font-medium text-[#FFFDF9] backdrop-blur-md shadow-sm'
             : variant === 'compact'
             ? 'px-3 h-10 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-[#C3CCDA] hover:text-white'
             : 'px-3.5 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.10] text-[13px] font-medium text-white'
@@ -76,11 +76,18 @@ export function LanguageDropdown({ className = '', variant = 'pill' }: LanguageD
         aria-haspopup="true"
         aria-label="Change language"
       >
-        <Globe className="w-4 h-4 text-cyan-300/80 shrink-0" />
-        <span className={variant === 'compact' ? 'hidden xl:inline' : 'inline'}>
-          {selectedLang.nativeLabel}
-        </span>
-        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+        <Globe className={`w-4 h-4 shrink-0 ${variant === 'pill' ? 'text-[#5EFCE4]' : 'text-cyan-300/80'}`} />
+        {variant === 'pill' ? (
+          <>
+            <span className="sm:hidden uppercase text-xs font-semibold">{selectedLang.code}</span>
+            <span className="hidden sm:inline">{selectedLang.nativeLabel}</span>
+          </>
+        ) : (
+          <span className={variant === 'compact' ? 'hidden xl:inline' : 'inline'}>
+            {selectedLang.nativeLabel}
+          </span>
+        )}
+        <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${variant === 'pill' ? 'text-white/75' : 'text-slate-400'} ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (

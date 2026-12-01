@@ -58,31 +58,43 @@ export function SignInForm() {
   };
 
   return (
-    <div className="bg-[#0A1728]/80 backdrop-blur-2xl border border-cyan-400/25 rounded-[28px] p-7 sm:p-9 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_40px_rgba(0,194,168,0.12)] relative overflow-hidden">
-      {/* Top subtle cyan glow edge */}
-      <div className="absolute top-0 left-12 right-12 h-[1px] bg-gradient-to-r from-transparent via-[#00E5C9]/60 to-transparent" />
+    <div className="bg-[#FFFDF9]/[0.95] backdrop-blur-2xl border border-white/90 rounded-[28px] p-7 sm:p-9 shadow-[0_32px_70px_-16px_rgba(4,18,36,0.55),0_4px_16px_-4px_rgba(4,18,36,0.2)] relative overflow-hidden text-[#0B1B3B]">
+      {/* Official TUKUBI Caribbean Spectrum Accent Ribbon */}
+      <div
+        className="absolute top-0 inset-x-0 h-1.5"
+        style={{
+          background:
+            'linear-gradient(90deg, #00C2A8 0%, #0EA5E9 28%, #8B5CF6 58%, #FF7A59 82%, #F59E0B 100%)',
+        }}
+        aria-hidden="true"
+      />
 
       {/* Heading */}
-      <div className="mb-6 text-left">
-        <h2 className="font-serif text-3xl sm:text-4xl font-bold text-white tracking-tight">
+      <div className="mb-6 pt-1 text-left">
+        <h2 className="font-serif text-3xl sm:text-[2.15rem] font-bold text-[#0B1B3B] tracking-tight leading-tight">
           {t('auth.welcome_back') || 'Welcome back'}
         </h2>
-        <p className="text-xs sm:text-sm text-slate-300/80 mt-1.5 font-normal">
+        <p className="text-xs sm:text-sm text-[#3B5278] mt-1.5 font-medium">
           Sign in to TUKUBI — The Caribbean Connected.
         </p>
       </div>
 
       {authMode === 'magic_link' ? (
-        <MagicLinkForm onBackToPassword={() => setAuthMode('password')} />
+        <MagicLinkForm variant="daylight" onBackToPassword={() => setAuthMode('password')} />
       ) : (
-        <form onSubmit={handlePasswordSubmit} className="space-y-4" noValidate aria-describedby={errorMessage ? 'signin-error-banner' : undefined}>
+        <form
+          onSubmit={handlePasswordSubmit}
+          className="space-y-4"
+          noValidate
+          aria-describedby={errorMessage ? 'signin-error-banner' : undefined}
+        >
           {/* Email / Phone Field */}
           <div className="space-y-1.5">
-            <label htmlFor="signin-email" className="block text-xs font-semibold text-slate-200">
+            <label htmlFor="signin-email" className="block text-xs font-semibold text-[#1E3354]">
               Email or phone
             </label>
             <div className="relative flex items-center">
-              <Mail className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
+              <Mail className="absolute left-3.5 w-4 h-4 text-[#64748B] pointer-events-none" />
               <input
                 id="signin-email"
                 name="email"
@@ -94,9 +106,9 @@ export function SignInForm() {
                   setEmail(e.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                placeholder="danieljwilliams2401@gmail.com"
+                placeholder="you@example.com"
                 aria-invalid={errorMessage ? 'true' : 'false'}
-                className="w-full bg-[#07111E]/90 border border-white/15 focus:border-[#00C2A8] focus:ring-2 focus:ring-[#00C2A8]/30 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-slate-400/70 transition-all focus:outline-none"
+                className="w-full min-h-[46px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-4 focus:ring-[#0EA5E9]/15 rounded-xl pl-10 pr-4 py-3 text-sm text-[#0B1B3B] placeholder-[#64748B] transition-all focus:outline-none"
               />
             </div>
           </div>
@@ -104,18 +116,18 @@ export function SignInForm() {
           {/* Password Field */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label htmlFor="signin-password" className="block text-xs font-semibold text-slate-200">
+              <label htmlFor="signin-password" className="block text-xs font-semibold text-[#1E3354]">
                 Password
               </label>
               <Link
                 href="/forgot-password"
-                className="text-xs font-semibold text-[#00C2A8] hover:text-[#38BDF8] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8] rounded-md px-1"
+                className="text-xs font-semibold text-[#0E7490] hover:text-[#C2410C] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9] rounded-md px-1"
               >
                 Forgot password?
               </Link>
             </div>
             <div className="relative flex items-center">
-              <Lock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
+              <Lock className="absolute left-3.5 w-4 h-4 text-[#64748B] pointer-events-none" />
               <input
                 id="signin-password"
                 name="password"
@@ -129,13 +141,13 @@ export function SignInForm() {
                 }}
                 placeholder="••••••••••••"
                 aria-invalid={errorMessage ? 'true' : 'false'}
-                className="w-full bg-[#07111E]/90 border border-white/15 focus:border-[#00C2A8] focus:ring-2 focus:ring-[#00C2A8]/30 rounded-xl pl-10 pr-11 py-3 text-sm text-white placeholder-slate-400/70 tracking-widest transition-all focus:outline-none"
+                className="w-full min-h-[46px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-4 focus:ring-[#0EA5E9]/15 rounded-xl pl-10 pr-11 py-3 text-sm text-[#0B1B3B] placeholder-[#64748B] tracking-widest transition-all focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-3.5 text-slate-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8] rounded-lg p-0.5"
+                className="absolute right-3.5 text-[#475569] hover:text-[#0B1B3B] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9] rounded-lg p-1 cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -143,15 +155,15 @@ export function SignInForm() {
           </div>
 
           {/* Remember Me & Magic Link Switcher */}
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center justify-between pt-0.5">
             <label className="flex items-center gap-2 cursor-pointer select-none group">
               <input
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-700 bg-[#07111E] text-[#00C2A8] accent-[#00C2A8] focus:ring-[#00C2A8]/40"
+                className="w-4 h-4 rounded border-[#94A3B8] bg-white text-[#00A892] accent-[#00A892] focus:ring-[#0EA5E9]/30 cursor-pointer"
               />
-              <span className="text-xs text-slate-300 group-hover:text-white transition-colors font-medium">
+              <span className="text-xs text-[#334155] group-hover:text-[#0B1B3B] transition-colors font-medium">
                 Remember me
               </span>
             </label>
@@ -159,7 +171,7 @@ export function SignInForm() {
             <button
               type="button"
               onClick={() => setAuthMode('magic_link')}
-              className="text-xs text-slate-300 hover:text-[#00C2A8] transition-colors underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8] rounded-md px-1"
+              className="text-xs font-semibold text-[#0E7490] hover:text-[#C2410C] transition-colors underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9] rounded-md px-1 cursor-pointer"
             >
               Email magic link
             </button>
@@ -171,22 +183,22 @@ export function SignInForm() {
               id="signin-error-banner"
               role="alert"
               aria-live="polite"
-              className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs flex items-center gap-2.5 animate-fadeIn"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2.5 animate-fadeIn"
             >
-              <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-400" />
-              <span className="leading-snug">{errorMessage}</span>
+              <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-600" />
+              <span className="leading-snug font-medium">{errorMessage}</span>
             </div>
           )}
 
-          {/* Sign In CTA Button */}
+          {/* Sign In CTA Button — Vibrant Caribbean Sunrise Coral to Golden Hour */}
           <button
             type="submit"
             disabled={isPending}
-            className="w-full py-3.5 px-4 rounded-xl text-sm font-bold tracking-wider text-[#06101E] bg-gradient-to-r from-[#00C2A8] via-[#00D2B8] to-[#00E5C9] hover:brightness-110 shadow-[0_0_25px_rgba(0,194,168,0.45)] active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer mt-2"
+            className="w-full min-h-[48px] py-3.5 px-4 rounded-xl text-sm font-extrabold tracking-wide text-[#0B1B3B] bg-gradient-to-r from-[#FF7A59] via-[#FB8C4E] to-[#F59E0B] hover:brightness-[1.04] shadow-[0_14px_28px_-8px_rgba(245,158,11,0.55),0_4px_12px_-4px_rgba(255,122,89,0.4)] active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1B3B] focus-visible:ring-offset-2 cursor-pointer mt-2"
           >
             {isPending ? (
               <>
-                <span className="w-4 h-4 border-2 border-[#06101E] border-t-transparent rounded-full animate-spin" />
+                <span className="w-4 h-4 border-2 border-[#0B1B3B] border-t-transparent rounded-full animate-spin" />
                 <span>SIGNING IN…</span>
               </>
             ) : (
@@ -199,28 +211,28 @@ export function SignInForm() {
         </form>
       )}
 
-      {/* ── Social Logins Divider ── */}
+      {/* Social Logins Divider */}
       <div className="relative my-5">
         <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-white/10" />
+          <div className="w-full border-t border-[#E2E8F0]" />
         </div>
         <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-[#0A1728] px-3 text-slate-400 font-semibold tracking-widest text-[11px]">
+          <span className="bg-[#FFFDF9] px-3 text-[#64748B] font-semibold tracking-widest text-[11px]">
             OR
           </span>
         </div>
       </div>
 
-      {/* ── Social OAuth Buttons ── */}
-      <SocialAuthButtons onError={(err) => setErrorMessage(err)} />
+      {/* Social OAuth Buttons */}
+      <SocialAuthButtons variant="daylight" onError={(err) => setErrorMessage(err)} />
 
-      {/* ── Create Account Link ── */}
+      {/* Create Account Link */}
       <div className="mt-6 text-center">
-        <p className="text-xs text-slate-300">
+        <p className="text-xs text-[#475569] font-medium">
           Don&apos;t have an account?{' '}
           <Link
             href="/signup"
-            className="font-bold text-[#00C2A8] hover:text-[#00E5C9] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8] rounded-md px-1 transition-colors"
+            className="font-bold text-[#0E7490] hover:text-[#C2410C] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9] rounded-md px-1 transition-colors"
           >
             Create your account
           </Link>
