@@ -20,6 +20,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { GatewayShell } from '../../../components/gateway/GatewayShell';
+import { GatewayCard } from '../../../components/gateway/GatewayCard';
 import { StepProgress } from '../../../components/gateway/signup/StepProgress';
 import { TukubiCulturalPassport } from '../../../components/gateway/TukubiCulturalPassport';
 import { getSignupSession, saveSignupSession, type SignupState } from '../../../lib/auth/signup-session';
@@ -59,7 +60,6 @@ export default function SignupAccountPage() {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [marketingConsent, setMarketingConsent] = useState(false);
 
-  // Username live check state
   const [usernameChecking, setUsernameChecking] = useState(false);
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
   const [usernameError, setUsernameError] = useState<string | null>(null);
@@ -77,7 +77,6 @@ export default function SignupAccountPage() {
     if (typeof s.marketingConsent === 'boolean') setMarketingConsent(s.marketingConsent);
   }, []);
 
-  // Debounced username check
   useEffect(() => {
     if (!username.trim() || username.length < 3) {
       setUsernameAvailable(null);
@@ -123,7 +122,6 @@ export default function SignupAccountPage() {
   const userAge = calculateAgeFromDob(dateOfBirth);
   const isUnder13 = userAge !== null && userAge < 13;
   const isMinor13To17 = userAge !== null && userAge >= 13 && userAge < 18;
-  const isAdult18Plus = userAge !== null && userAge >= 18;
 
   const isFormValid =
     firstName.trim() &&
@@ -137,7 +135,6 @@ export default function SignupAccountPage() {
     !isUnder13 &&
     agreeTerms;
 
-  // Max date is today
   const todayDateString = new Date().toISOString().split('T')[0];
 
   const handleContinue = (e: React.FormEvent) => {
@@ -161,18 +158,19 @@ export default function SignupAccountPage() {
     router.push('/signup/interests');
   };
 
+  const inputBase =
+    'w-full min-h-[42px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-4 focus:ring-[#0EA5E9]/15 rounded-xl pl-9 pr-3 py-2.5 text-xs text-[#0B1B3B] placeholder-[#64748B] focus:outline-none transition-all';
+
   return (
     <GatewayShell activeIslandIso={session.originCountryIso}>
-      <div className="bg-[#0C1322]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/60 relative overflow-hidden">
-        <div className="absolute top-0 left-10 right-10 h-[1px] bg-gradient-to-r from-transparent via-brand-caribbeanSea/40 to-transparent" />
-
+      <GatewayCard>
         <StepProgress currentStep={3} totalSteps={5} backHref="/signup/caribbean" />
 
         <div className="mb-4">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          <h2 className="font-serif text-2xl sm:text-[1.9rem] font-bold text-[#0B1B3B] tracking-tight leading-tight">
             Create Your Identity
           </h2>
-          <p className="text-xs sm:text-sm text-brand-sandstone/60 mt-1">
+          <p className="text-xs sm:text-sm text-[#3B5278] mt-1 font-medium">
             Your credentials generate your official Tukubi Cultural Passport.
           </p>
         </div>
@@ -181,37 +179,37 @@ export default function SignupAccountPage() {
           {/* First & Last Name */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label htmlFor="first-name" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="first-name" className="block text-[11px] font-semibold text-[#1E3354]">
                 First name
               </label>
               <div className="relative flex items-center">
-                <User className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <User className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="first-name"
                   type="text"
                   required
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  placeholder="e.g. Daniel"
-                  className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                  placeholder="First name"
+                  className={inputBase}
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="last-name" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="last-name" className="block text-[11px] font-semibold text-[#1E3354]">
                 Last name
               </label>
               <div className="relative flex items-center">
-                <User className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <User className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="last-name"
                   type="text"
                   required
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  placeholder="e.g. Williams"
-                  className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                  placeholder="Last name"
+                  className={inputBase}
                 />
               </div>
             </div>
@@ -220,52 +218,54 @@ export default function SignupAccountPage() {
           {/* Live @Username Field */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label htmlFor="username" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="username" className="block text-[11px] font-semibold text-[#1E3354]">
                 Tukubi Handle (@username)
               </label>
               {usernameChecking && (
-                <span className="text-[10px] text-brand-sandstone/50 animate-pulse">Checking…</span>
+                <span className="text-[10px] text-[#475569] animate-pulse">Checking…</span>
               )}
               {!usernameChecking && usernameAvailable === true && (
-                <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                <span className="text-[10px] text-[#047857] font-bold flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" /> Available
                 </span>
+              )}
+              {!usernameChecking && usernameAvailable === false && usernameError && (
+                <span className="text-[10px] text-rose-600 font-semibold">{usernameError}</span>
               )}
             </div>
 
             <div className="relative flex items-center">
-              <AtSign className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+              <AtSign className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
               <input
                 id="username"
                 type="text"
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value.replace(/[^a-zA-Z0-9_.]/g, ''))}
-                placeholder="danieljwilliams"
-                className={`w-full bg-[#080D18] border rounded-xl pl-9 pr-10 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none transition-all ${
+                placeholder="yourhandle"
+                className={`w-full min-h-[42px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border rounded-xl pl-9 pr-10 py-2.5 text-xs text-[#0B1B3B] placeholder-[#64748B] focus:outline-none focus:ring-4 transition-all ${
                   usernameAvailable === true
-                    ? 'border-emerald-500/50 focus:border-emerald-400'
+                    ? 'border-emerald-500 focus:border-emerald-600 focus:ring-emerald-500/15'
                     : usernameAvailable === false
-                    ? 'border-rose-500/50 focus:border-rose-400'
-                    : 'border-white/10 focus:border-brand-caribbeanSea'
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                    : 'border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-[#0EA5E9]/15'
                 }`}
               />
               <div className="absolute right-3 pointer-events-none">
-                {usernameAvailable === true && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-                {usernameAvailable === false && <XCircle className="w-4 h-4 text-rose-400" />}
+                {usernameAvailable === true && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                {usernameAvailable === false && <XCircle className="w-4 h-4 text-rose-600" />}
               </div>
             </div>
 
-            {/* Suggestions if taken */}
             {usernameAvailable === false && usernameSuggestions.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                <span className="text-[10px] text-brand-sandstone/50">Suggestions:</span>
+                <span className="text-[10px] text-[#475569]">Suggestions:</span>
                 {usernameSuggestions.map((s) => (
                   <button
                     key={s}
                     type="button"
                     onClick={() => setUsername(s)}
-                    className="text-[10px] px-2 py-0.5 rounded-full bg-brand-caribbeanSea/10 border border-brand-caribbeanSea/30 text-brand-caribbeanSea hover:bg-brand-caribbeanSea/20 transition-colors"
+                    className="text-[10px] px-2 py-0.5 rounded-full bg-[#ECFDFB] border border-[#00A892]/40 text-[#0E7490] font-semibold hover:bg-[#D1FAF4] transition-colors cursor-pointer"
                   >
                     @{s}
                   </button>
@@ -277,61 +277,61 @@ export default function SignupAccountPage() {
           {/* Email & Phone */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label htmlFor="email" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="email" className="block text-[11px] font-semibold text-[#1E3354]">
                 Email address
               </label>
               <div className="relative flex items-center">
-                <Mail className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <Mail className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@domain.com"
-                  className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                  placeholder="you@example.com"
+                  className={inputBase}
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="phone" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="phone" className="block text-[11px] font-semibold text-[#1E3354]">
                 Phone (optional)
               </label>
               <div className="relative flex items-center">
-                <Phone className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <Phone className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="phone"
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+1 (876) 555-0199"
-                  className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                  className={inputBase}
                 />
               </div>
             </div>
           </div>
 
-          {/* Date of Birth (Statutory Child Safety & Law 136-03 Compliance) */}
+          {/* Date of Birth */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label htmlFor="dob" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="dob" className="block text-[11px] font-semibold text-[#1E3354]">
                 Date of Birth
               </label>
               {userAge !== null && (
                 <span className="text-[10px] font-bold">
                   {isUnder13 ? (
-                    <span className="text-rose-400">Under 13 ({userAge} yrs)</span>
+                    <span className="text-rose-600">Under 13 ({userAge} yrs)</span>
                   ) : isMinor13To17 ? (
-                    <span className="text-brand-goldenHour">Adolescent (13–17 yrs)</span>
+                    <span className="text-[#B45309]">Adolescent (13–17 yrs)</span>
                   ) : (
-                    <span className="text-emerald-400">Adult (18+ yrs)</span>
+                    <span className="text-[#047857]">Adult (18+ yrs)</span>
                   )}
                 </span>
               )}
             </div>
             <div className="relative flex items-center">
-              <Calendar className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+              <Calendar className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
               <input
                 id="dob"
                 type="date"
@@ -339,14 +339,13 @@ export default function SignupAccountPage() {
                 max={todayDateString}
                 value={dateOfBirth}
                 onChange={(e) => setDateOfBirth(e.target.value)}
-                className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                className={inputBase}
               />
             </div>
 
-            {/* Child Safety Feedback */}
             {isUnder13 && (
-              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <span>
                   Under Dominican Republic Law 136-03 and Child Protection standards, users under 13 require verified parental or guardian authorization. Please ask a parent or legal guardian to create an account first.
                 </span>
@@ -354,8 +353,8 @@ export default function SignupAccountPage() {
             )}
 
             {isMinor13To17 && (
-              <div className="p-2 rounded-xl bg-brand-goldenHour/10 border border-brand-goldenHour/30 text-brand-goldenHour text-[11px] flex items-center gap-2">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-[#92400E] text-[11px] flex items-center gap-2">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
                 <span>
                   Adolescent account: Minor protection defaults will be applied automatically (restricted direct messaging and safe content filters).
                 </span>
@@ -366,11 +365,11 @@ export default function SignupAccountPage() {
           {/* Password & Confirm */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label htmlFor="password" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="password" className="block text-[11px] font-semibold text-[#1E3354]">
                 Password
               </label>
               <div className="relative flex items-center">
-                <Lock className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <Lock className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="password"
                   type={showPassword ? 'text' : 'password'}
@@ -378,12 +377,13 @@ export default function SignupAccountPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min 8 chars"
-                  className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+                  className="w-full min-h-[42px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-4 focus:ring-[#0EA5E9]/15 rounded-xl pl-9 pr-8 py-2.5 text-xs text-[#0B1B3B] placeholder-[#64748B] focus:outline-none transition-all"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 text-brand-sandstone/40 hover:text-white"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 text-[#475569] hover:text-[#0B1B3B] cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -391,11 +391,11 @@ export default function SignupAccountPage() {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="confirm-pass" className="block text-[11px] font-semibold text-brand-sandstone/80">
+              <label htmlFor="confirm-pass" className="block text-[11px] font-semibold text-[#1E3354]">
                 Confirm password
               </label>
               <div className="relative flex items-center">
-                <Lock className="absolute left-3 w-3.5 h-3.5 text-brand-sandstone/40 pointer-events-none" />
+                <Lock className="absolute left-3 w-3.5 h-3.5 text-[#64748B] pointer-events-none" />
                 <input
                   id="confirm-pass"
                   type={showPassword ? 'text' : 'password'}
@@ -403,8 +403,10 @@ export default function SignupAccountPage() {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Repeat password"
-                  className={`w-full bg-[#080D18] border rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-brand-sandstone/30 focus:outline-none transition-all ${
-                    !passwordsMatch ? 'border-rose-500/50' : 'border-white/10 focus:border-brand-caribbeanSea'
+                  className={`w-full min-h-[42px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border rounded-xl pl-9 pr-3 py-2.5 text-xs text-[#0B1B3B] placeholder-[#64748B] focus:outline-none focus:ring-4 transition-all ${
+                    !passwordsMatch
+                      ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                      : 'border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-[#0EA5E9]/15'
                   }`}
                 />
               </div>
@@ -419,14 +421,14 @@ export default function SignupAccountPage() {
                   <div
                     key={seg}
                     className={`h-1 flex-1 rounded-full transition-all ${
-                      seg <= strength.score ? strength.color : 'bg-white/10'
+                      seg <= strength.score ? strength.color : 'bg-[#E2E8F0]'
                     }`}
                   />
                 ))}
               </div>
               {strength.label && (
-                <p className="text-[10px] text-brand-sandstone/60">
-                  Strength: <span className="font-semibold text-white">{strength.label}</span>
+                <p className="text-[10px] text-[#475569]">
+                  Strength: <span className="font-semibold text-[#0B1B3B]">{strength.label}</span>
                 </p>
               )}
             </div>
@@ -435,12 +437,12 @@ export default function SignupAccountPage() {
           {/* Live Passport Card Preview */}
           {(firstName || username) && (
             <div className="pt-2 animate-fadeIn">
-              <p className="text-[10px] font-bold text-brand-goldenHour uppercase tracking-wider mb-2 flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-brand-sunriseCoral" />
+              <p className="text-[10px] font-bold text-[#B45309] uppercase tracking-wider mb-2 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-[#E05A3B]" />
                 Live Tukubi Passport Preview
               </p>
               <TukubiCulturalPassport
-                displayName={firstName || lastName ? `${firstName} ${lastName}`.trim() : 'Daniel Williams'}
+                displayName={firstName || lastName ? `${firstName} ${lastName}`.trim() : 'Caribbean Member'}
                 username={username || 'username'}
                 originCountryName={session.originCountryName || 'Caribbean'}
                 originCountryIso={session.originCountryIso || 'TKB'}
@@ -452,60 +454,59 @@ export default function SignupAccountPage() {
             </div>
           )}
 
-          {/* 1. Mandatory Legal Terms & Community Standards Agreement */}
-          <div className="pt-2 space-y-2 border-t border-white/5">
+          {/* Legal & Optional Consent */}
+          <div className="pt-2 space-y-2 border-t border-[#E2E8F0]">
             <label className="flex items-start gap-2.5 cursor-pointer group">
               <input
                 type="checkbox"
                 required
                 checked={agreeTerms}
                 onChange={(e) => setAgreeTerms(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-slate-700 bg-[#080D18] text-brand-caribbeanSea focus:ring-brand-caribbeanSea shrink-0"
+                className="mt-0.5 w-4 h-4 rounded border-[#94A3B8] bg-white text-[#00A892] accent-[#00A892] focus:ring-[#0EA5E9] shrink-0"
               />
-              <span className="text-[11px] text-brand-sandstone/70 leading-relaxed group-hover:text-white transition-colors">
+              <span className="text-[11px] text-[#334155] leading-relaxed group-hover:text-[#0B1B3B] transition-colors">
                 I agree to the{' '}
-                <Link href="/terms" target="_blank" className="text-brand-caribbeanSea underline underline-offset-2">
+                <Link href="/terms" target="_blank" className="text-[#0E7490] font-semibold underline underline-offset-2">
                   Terms of Service
                 </Link>
                 {', '}
-                <Link href="/privacy" target="_blank" className="text-brand-caribbeanSea underline underline-offset-2">
+                <Link href="/privacy" target="_blank" className="text-[#0E7490] font-semibold underline underline-offset-2">
                   Privacy Policy
                 </Link>
                 {', and '}
-                <Link href="/help" target="_blank" className="text-brand-caribbeanSea underline underline-offset-2">
+                <Link href="/help" target="_blank" className="text-[#0E7490] font-semibold underline underline-offset-2">
                   Community Standards
                 </Link>
                 . Caribbean identity is optional &amp; private by default.
               </span>
             </label>
 
-            {/* 2. Optional, Unbundled Marketing & Cultural Communications Consent */}
             <label className="flex items-start gap-2.5 cursor-pointer group pt-1">
               <input
                 type="checkbox"
                 checked={marketingConsent}
                 onChange={(e) => setMarketingConsent(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-slate-700 bg-[#080D18] text-brand-goldenHour focus:ring-brand-goldenHour shrink-0"
+                className="mt-0.5 w-4 h-4 rounded border-[#94A3B8] bg-white text-[#D97706] accent-[#D97706] focus:ring-[#F59E0B] shrink-0"
               />
-              <span className="text-[11px] text-brand-sandstone/60 leading-relaxed group-hover:text-brand-sandstone/90 transition-colors">
+              <span className="text-[11px] text-[#475569] leading-relaxed group-hover:text-[#0B1B3B] transition-colors">
                 Keep me updated with Caribbean cultural highlights, creator spotlights, and community news via email (Optional).
               </span>
             </label>
           </div>
 
           {/* Action Button */}
-          <div className="pt-3 border-t border-white/10">
+          <div className="pt-3 border-t border-[#E2E8F0]">
             <button
               type="submit"
               disabled={!isFormValid}
-              className="w-full py-3.5 px-4 rounded-xl font-black text-sm tracking-wide bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral text-[#060A12] hover:opacity-95 active:scale-[0.99] transition-all shadow-lg shadow-brand-caribbeanSea/25 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-h-[48px] py-3.5 px-4 rounded-xl font-extrabold text-sm tracking-wide bg-gradient-to-r from-[#FF7A59] via-[#FB8C4E] to-[#F59E0B] text-[#0B1B3B] hover:brightness-[1.04] active:scale-[0.99] transition-all shadow-[0_14px_28px_-8px_rgba(245,158,11,0.55),0_4px_12px_-4px_rgba(255,122,89,0.4)] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <span>NEXT: CHOOSE CULTURAL VIBES</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 stroke-[2.5]" />
             </button>
           </div>
         </form>
-      </div>
+      </GatewayCard>
     </GatewayShell>
   );
 }

@@ -28,9 +28,9 @@ export function RotatingTaglines() {
   }, []);
 
   return (
-    <div className="h-7 flex items-center">
+    <div className="h-6 flex items-center">
       <p
-        className={`text-brand-sandstone/70 text-sm font-medium tracking-wide transition-all duration-500 ease-in-out ${
+        className={`text-[#7FF6E4] text-xs sm:text-sm font-semibold tracking-wide transition-all duration-500 ease-in-out drop-shadow-sm ${
           fade ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
         }`}
         aria-live="polite"

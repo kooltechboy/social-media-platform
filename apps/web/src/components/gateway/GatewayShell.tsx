@@ -3,8 +3,9 @@
 import React from 'react';
 import Link from 'next/link';
 import { CaribbeanMapCanvas } from './CaribbeanMapCanvas';
+import { CaribbeanAtmosphere } from './CaribbeanAtmosphere';
 import { RotatingTaglines } from './RotatingTaglines';
-import { Sparkles, Globe, Compass, ShieldCheck } from 'lucide-react';
+import { LanguageDropdown } from './LanguageDropdown';
 import { TukubiLogo } from '../brand/tukubi-logo';
 
 interface GatewayShellProps {
@@ -12,108 +13,121 @@ interface GatewayShellProps {
   activeIslandIso?: string;
 }
 
+const CULTURAL_DESTINATIONS = [
+  { city: 'Kingston', color: '#10B981' },
+  { city: 'Santo Domingo', color: '#F59E0B' },
+  { city: 'Port of Spain', color: '#FF7A59' },
+  { city: 'Bridgetown', color: '#0EA5E9' },
+  { city: 'Havana', color: '#00E5C9' },
+  { city: 'San Juan', color: '#A78BFA' },
+  { city: 'Miami', color: '#FF7A59' },
+  { city: 'Toronto', color: '#00C2A8' },
+  { city: 'London', color: '#FFC857' },
+];
+
 export function GatewayShell({ children, activeIslandIso }: GatewayShellProps) {
   return (
-    <div
-      className="min-h-screen w-full flex flex-col lg:flex-row bg-[#070D1A] text-brand-sandstone relative overflow-hidden selection:bg-brand-caribbeanSea/30"
-      style={{
-        backgroundImage:
-          'radial-gradient(circle at 50% 0%, rgba(14, 165, 233, 0.12) 0%, transparent 60%), radial-gradient(circle, rgba(14, 165, 233, 0.08) 1px, transparent 1px)',
-        backgroundSize: '100% 100%, 32px 32px',
-      }}
-    >
-      {/* ── Top Atmospheric Horizon Glow ── */}
-      <div className="fixed top-0 left-0 right-0 h-[320px] bg-gradient-to-b from-[#0EA5E9]/18 via-[#F4AE45]/10 to-transparent pointer-events-none z-0" />
-      <div className="fixed -top-20 -left-20 w-[800px] h-[550px] rounded-full bg-[#0EA5E9]/20 blur-[180px] pointer-events-none z-0" />
-      <div className="fixed -bottom-20 -right-20 w-[700px] h-[550px] rounded-full bg-[#00C2A8]/12 blur-[180px] pointer-events-none z-0" />
+    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#07223B] text-[#FFFDF9] relative overflow-x-hidden selection:bg-[#FF7A59]/30">
+      {/* ── Lush Caribbean Sunlit Coastline Backdrop (Shared with /login) ── */}
+      <CaribbeanAtmosphere />
 
-      {/* ── LEFT PANEL: Desktop Brand, Story & Glowing Caribbean Map ── */}
-      <div className="hidden lg:flex lg:flex-1 relative flex-col justify-between p-10 xl:p-14 overflow-hidden border-r border-white/10 select-none z-10">
-        {/* Full Interactive Background Map */}
-        <CaribbeanMapCanvas highlightIso={activeIslandIso} />
-
-        {/* Top Header Wordmark & Trust Badge */}
-        <div className="relative z-10 flex items-center justify-between">
+      {/* ── LEFT PANEL: Collision-Free Header, Interactive Map & Editorial Story ── */}
+      <div className="hidden lg:flex lg:flex-1 relative flex-col justify-between gap-6 p-8 xl:p-11 z-10 min-w-0">
+        {/* Zone A: Clean Top Navigation */}
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5 rounded-2xl bg-[#071D34]/55 backdrop-blur-2xl border border-white/20 shadow-[0_14px_38px_-14px_rgba(4,18,36,0.5)] relative overflow-hidden">
+          <div
+            className="absolute top-0 inset-x-0 h-[2px] opacity-85"
+            style={{
+              background:
+                'linear-gradient(90deg, #00C2A8 0%, #0EA5E9 30%, #8B5CF6 60%, #FF7A59 82%, #F59E0B 100%)',
+            }}
+            aria-hidden="true"
+          />
           <TukubiLogo variant="horizontal" size="md" href="/" priority />
 
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/5 border border-white/10 backdrop-blur-xl text-xs font-semibold text-brand-sandstone/90 shadow-lg">
-            <ShieldCheck className="w-4 h-4 text-brand-caribbeanSea" />
-            <span>NASA-Grade Infrastructure</span>
+          <div className="flex items-center gap-2.5">
+            <LanguageDropdown variant="pill" />
+            <Link
+              href="/login"
+              className="inline-flex items-center min-h-[40px] px-4 py-2 rounded-full text-xs font-bold bg-[#FFFDF9] text-[#0B1B3B] hover:bg-white transition-all shadow-sm"
+            >
+              Sign in
+            </Link>
           </div>
         </div>
 
-        {/* Bottom Hero Pitch & Tagline */}
-        <div className="relative z-10 max-w-xl space-y-5">
-          <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-brand-caribbeanSea/10 border border-brand-caribbeanSea/30 text-brand-caribbeanSea text-xs font-bold uppercase tracking-wider">
-              <Sparkles className="w-3.5 h-3.5 text-brand-goldenHour" />
-              <span>The Caribbean Connected.</span>
-            </div>
+        {/* Zone B: Dedicated Unobstructed Interactive Caribbean & Diaspora Map */}
+        <CaribbeanMapCanvas highlightIso={activeIslandIso} />
 
-            <h2 className="text-4xl xl:text-5xl font-black text-white tracking-tight leading-[1.12]">
+        {/* Zone C: Bottom Editorial Headline & Cultural Strip */}
+        <div className="space-y-4 max-w-2xl">
+          <div className="space-y-2.5">
+            <h1 className="font-serif text-4xl xl:text-[2.85rem] font-bold text-[#FFFDF9] tracking-[-0.02em] leading-[1.08] drop-shadow-[0_4px_20px_rgba(4,18,36,0.5)]">
               One Caribbean.{' '}
-              <span className="tk-text-gradient">
-                One Community.
-              </span>{' '}
+              <span className="italic text-[#FFC857]">One Community.</span>{' '}
               One Digital Home.
-            </h2>
+            </h1>
 
-            <p className="text-sm xl:text-base text-brand-sandstone/80 font-normal leading-relaxed">
+            <p className="text-sm xl:text-base text-[#F1F5F9]/95 font-normal leading-relaxed max-w-xl drop-shadow-[0_2px_10px_rgba(4,18,36,0.45)]">
               Connect with your people, culture, creators, businesses, music, and opportunities—wherever you are in the world.
             </p>
           </div>
 
-          {/* Rotating Taglines */}
           <RotatingTaglines />
 
-          {/* Diaspora Global Hubs Ticker */}
-          <div className="pt-4 border-t border-white/10">
-            <p className="text-[11px] font-bold text-brand-goldenHour/90 uppercase tracking-widest mb-2 flex items-center gap-1.5">
-              <Globe className="w-3 h-3 text-brand-caribbeanSea" />
-              Live Cultural Signals & Diaspora Network
-            </p>
-            <div className="overflow-hidden whitespace-nowrap">
-              <p className="text-xs text-brand-sandstone/60 font-medium tracking-widest uppercase animate-pulse">
-                KINGSTON • SANTO DOMINGO • PORT OF SPAIN • BRIDGETOWN • HAVANA • SAN JUAN • NASSAU • MIAMI • TORONTO • LONDON • AMSTERDAM • NEW YORK • PARIS • ROTTERDAM • PANAMA
-              </p>
+          {/* Clean Destination Bridge Strip (replaces clipped ticker) */}
+          <div className="pt-1">
+            <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-2 rounded-2xl bg-[#062038]/55 border border-white/15 backdrop-blur-md text-[10.5px] font-medium text-[#EBF4FC] shadow-sm">
+              {CULTURAL_DESTINATIONS.map((item) => (
+                <span key={item.city} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: item.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{item.city}</span>
+                </span>
+              ))}
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── RIGHT PANEL: Auth Card Surface ── */}
-      <div className="flex-1 lg:max-w-[560px] xl:max-w-[620px] flex items-center justify-center p-4 sm:p-8 lg:p-12 relative z-10">
-        {/* Subtle mobile background styling */}
-        <div className="absolute inset-0 lg:hidden pointer-events-none">
-          <div className="absolute inset-0 bg-gradient-to-b from-[#060A12] via-[#090F1C] to-[#060A12]" />
-          <div className="absolute top-0 right-0 w-72 h-72 rounded-full bg-brand-caribbeanSea/10 blur-[100px]" />
-          <div className="absolute bottom-0 left-0 w-72 h-72 rounded-full bg-brand-sunriseCoral/10 blur-[100px]" />
-        </div>
-
-        <div className="w-full max-w-md relative z-10">
-          {/* Mobile Top Brand Wordmark */}
-          <div className="lg:hidden text-center mb-6 flex justify-center">
-            <TukubiLogo variant="horizontal" size="md" href="/" priority />
+      {/* ── RIGHT PANEL: Sunlit Porcelain Onboarding / Recovery Pavilion ── */}
+      <div className="flex-1 lg:max-w-[560px] xl:max-w-[600px] flex flex-col items-center justify-center p-4 sm:p-8 lg:p-10 relative z-10">
+        <div className="w-full max-w-lg relative z-10">
+          {/* Mobile Top Brand Header */}
+          <div className="lg:hidden mb-5 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#071D34]/60 backdrop-blur-2xl border border-white/20 shadow-lg">
+            <TukubiLogo variant="horizontal" size="sm" href="/" priority />
+            <div className="flex items-center gap-2 shrink-0">
+              <LanguageDropdown variant="pill" />
+              <Link
+                href="/login"
+                className="inline-flex items-center min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#FFFDF9] text-[#0B1B3B] hover:bg-white transition-all whitespace-nowrap"
+              >
+                Sign in
+              </Link>
+            </div>
           </div>
 
-          {/* Children: Auth Card */}
+          {/* Children: Auth / Signup Card */}
           {children}
 
           {/* Footer Privacy & Terms Guarantee */}
-          <div className="mt-8 text-center text-xs text-brand-sandstone/40 space-y-2">
-            <p>
+          <div className="mt-5 px-4 py-3 rounded-2xl bg-[#061A2E]/65 backdrop-blur-xl border border-white/15 text-center text-xs text-[#DCEAF7] space-y-1.5 shadow-lg">
+            <p className="text-[11px] text-[#DCEAF7]/90">
               Caribbean identity is optional and private by default. You control all visibility.
             </p>
-            <div className="flex justify-center gap-4 text-[11px] text-brand-sandstone/50">
-              <Link href="/privacy" className="hover:text-brand-caribbeanSea transition-colors">
+            <div className="flex justify-center flex-wrap gap-3 text-[11px] text-[#EBF4FC]">
+              <Link href="/privacy" className="hover:text-[#FFC857] transition-colors">
                 Privacy Policy
               </Link>
-              <span>•</span>
-              <Link href="/terms" className="hover:text-brand-caribbeanSea transition-colors">
+              <span className="text-white/30">•</span>
+              <Link href="/terms" className="hover:text-[#FFC857] transition-colors">
                 Terms of Service
               </Link>
-              <span>•</span>
-              <Link href="/explore" className="hover:text-brand-goldenHour transition-colors font-semibold">
+              <span className="text-white/30">•</span>
+              <Link href="/explore" className="text-[#7FF6E4] hover:text-[#FFC857] transition-colors font-semibold">
                 Explore First →
               </Link>
             </div>

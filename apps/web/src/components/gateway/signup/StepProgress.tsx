@@ -20,21 +20,21 @@ const STEP_TITLES = [
 
 export function StepProgress({ currentStep, totalSteps = 5, backHref }: StepProgressProps) {
   return (
-    <div className="space-y-3 mb-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-3 mb-5">
+      <div className="flex items-center justify-between gap-2">
         {backHref ? (
           <Link
             href={backHref}
-            className="inline-flex items-center gap-1 text-xs text-brand-sandstone/60 hover:text-white transition-colors font-medium"
+            className="inline-flex items-center gap-1 text-xs text-[#475569] hover:text-[#0B1B3B] transition-colors font-semibold"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
           </Link>
         ) : (
-          <span className="text-xs text-brand-sandstone/40 font-medium">Join TUKUBI</span>
+          <span className="text-xs text-[#475569] font-semibold">Join TUKUBI</span>
         )}
 
-        <span className="text-[11px] font-bold text-brand-caribbeanSea uppercase tracking-wider">
+        <span className="text-[11px] font-bold text-[#0E7490] uppercase tracking-wider">
           Step {currentStep} of {totalSteps} — {STEP_TITLES[currentStep - 1]}
         </span>
       </div>
@@ -49,8 +49,8 @@ export function StepProgress({ currentStep, totalSteps = 5, backHref }: StepProg
               key={stepNum}
               className={`h-1.5 rounded-full transition-all duration-500 ${
                 isActive
-                  ? 'bg-gradient-to-r from-brand-caribbeanTeal to-brand-caribbeanSea shadow-sm shadow-brand-caribbeanSea/30'
-                  : 'bg-white/10'
+                  ? 'bg-gradient-to-r from-[#00C2A8] via-[#0EA5E9] to-[#FF7A59]'
+                  : 'bg-[#E2E8F0]'
               }`}
             />
           );

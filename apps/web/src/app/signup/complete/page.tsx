@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Sparkles, CheckCircle2, ArrowRight, AlertCircle } from 'lucide-react';
 import { GatewayShell } from '../../../components/gateway/GatewayShell';
+import { GatewayCard } from '../../../components/gateway/GatewayCard';
 import { TukubiCulturalPassport } from '../../../components/gateway/TukubiCulturalPassport';
 import { getSignupSession, clearSignupSession, type SignupState } from '../../../lib/auth/signup-session';
 import { completeFullRegistrationAction } from '../../../lib/auth/actions';
@@ -18,15 +19,14 @@ interface TaskStatus {
 export default function SignupCompletePage() {
   const router = useRouter();
   const [session, setSession] = useState<SignupState | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
 
   const [setupTasks, setSetupTasks] = useState<TaskStatus[]>([
-    { label: 'Minting cryptographic Tukubi Cultural Passport', status: 'in-progress' },
-    { label: 'Connecting origin roots to global Caribbean diaspora graph', status: 'pending' },
-    { label: 'Initializing multi-currency ledger & zero-fee corridors', status: 'pending' },
-    { label: 'Calibrating cultural Home Feed & CaribAI recommendation matrix', status: 'pending' },
+    { label: 'Preparing your Tukubi Cultural Passport', status: 'in-progress' },
+    { label: 'Connecting origin roots to the Caribbean diaspora network', status: 'pending' },
+    { label: 'Initializing multi-currency ledger & creator tools', status: 'pending' },
+    { label: 'Calibrating your cultural Home Feed & CaribAI recommendations', status: 'pending' },
   ]);
 
   useEffect(() => {
@@ -57,7 +57,6 @@ export default function SignupCompletePage() {
 
         if (res.error) {
           setError(res.error);
-          setLoading(false);
           return;
         }
 
@@ -65,22 +64,16 @@ export default function SignupCompletePage() {
           setError(
             'Your account was created! Please check your email and click the confirmation link to activate your account, then sign in.'
           );
-          setLoading(false);
           clearSignupSession();
           return;
         }
 
-        // ── Direct Session Establishment ────────────────────────────────
-        // Session cookies are written via @supabase/ssr in the server action response.
-        // We notify the browser client to sync session state immediately without re-sending credentials.
         const browserClient = createSupabaseBrowserClient();
         if (browserClient) {
           await browserClient.auth.getSession().catch(() => {});
         }
-        // Wipe all transient draft state and credentials from memory & storage immediately
         clearSignupSession();
-        // ─────────────────────────────────────────────────────────────────
-        // Animate task progression smoothly
+
         setTimeout(() => {
           setSetupTasks((prev) => [
             { ...prev[0], status: 'complete' },
@@ -116,12 +109,10 @@ export default function SignupCompletePage() {
             { ...prev[3], status: 'complete' },
           ]);
           setIsSuccess(true);
-          setLoading(false);
           clearSignupSession();
         }, 2300);
       } catch (err: any) {
         setError(err?.message || 'Failed to complete registration');
-        setLoading(false);
       }
     }
 
@@ -130,30 +121,32 @@ export default function SignupCompletePage() {
 
   return (
     <GatewayShell activeIslandIso={session?.originCountryIso}>
-      <div className="bg-[#0C1322]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/60 relative overflow-hidden text-center">
-        <div className="absolute top-0 left-10 right-10 h-[1px] bg-gradient-to-r from-transparent via-brand-caribbeanSea/40 to-transparent" />
-
+      <GatewayCard className="text-center">
         {error ? (
           <div className="space-y-4 py-4 animate-fadeIn">
-            <div className="w-14 h-14 rounded-full bg-rose-500/20 border border-rose-500/40 flex items-center justify-center mx-auto text-rose-400">
+            <div className="w-14 h-14 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-600">
               <AlertCircle className="w-8 h-8" />
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-2xl font-bold text-white tracking-tight">Registration Note</h2>
-              <p className="text-xs text-rose-300 max-w-sm mx-auto leading-relaxed">{error}</p>
+              <h2 className="font-serif text-2xl font-bold text-[#0B1B3B] tracking-tight">
+                Registration Note
+              </h2>
+              <p className="text-xs text-rose-700 max-w-sm mx-auto leading-relaxed font-medium">
+                {error}
+              </p>
             </div>
 
             <div className="pt-3 flex flex-col gap-2">
               <Link
                 href="/signup/account"
-                className="w-full py-3 px-4 rounded-xl font-bold text-sm bg-white/10 hover:bg-white/15 text-white transition-colors text-center"
+                className="w-full min-h-[46px] py-3 px-4 rounded-xl font-bold text-sm bg-[#0B1B3B] hover:bg-[#13294B] text-white transition-colors text-center flex items-center justify-center"
               >
                 Review Account Details
               </Link>
               <Link
                 href="/login"
-                className="text-xs text-brand-sandstone/60 hover:text-white transition-colors"
+                className="text-xs text-[#475569] hover:text-[#0B1B3B] transition-colors font-semibold"
               >
                 Back to Sign In
               </Link>
@@ -163,12 +156,11 @@ export default function SignupCompletePage() {
           <div className="space-y-5">
             {isSuccess ? (
               <div className="space-y-4 animate-fadeIn">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-emerald-400/15 text-emerald-300 border border-emerald-400/30">
-                  <Sparkles className="w-3 h-3 text-brand-goldenHour" />
-                  <span>Passport Issued & Activated</span>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Sparkles className="w-3 h-3 text-[#D97706]" />
+                  <span>Passport Issued &amp; Activated</span>
                 </div>
 
-                {/* The Issued Cultural Passport */}
                 <TukubiCulturalPassport
                   displayName={session?.displayName || `${session?.firstName} ${session?.lastName}`}
                   username={session?.username}
@@ -182,10 +174,10 @@ export default function SignupCompletePage() {
                 />
 
                 <div className="space-y-1 pt-2">
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                  <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#0B1B3B] tracking-tight">
                     Welcome to TUKUBI.
                   </h2>
-                  <p className="text-xs text-brand-sandstone/70 max-w-sm mx-auto">
+                  <p className="text-xs text-[#3B5278] max-w-sm mx-auto font-medium">
                     Your Caribbean is ready. One community, one culture, one digital home.
                   </p>
                 </div>
@@ -193,60 +185,54 @@ export default function SignupCompletePage() {
                 <div className="pt-3">
                   <Link
                     href="/"
-                    className="w-full py-4 px-6 rounded-2xl font-black text-sm tracking-wider bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral text-[#060A12] hover:opacity-95 active:scale-[0.99] transition-all shadow-xl shadow-brand-caribbeanSea/30 flex items-center justify-center gap-2"
+                    className="w-full min-h-[48px] py-3.5 px-6 rounded-2xl font-extrabold text-sm tracking-wide bg-gradient-to-r from-[#FF7A59] via-[#FB8C4E] to-[#F59E0B] text-[#0B1B3B] hover:brightness-[1.04] active:scale-[0.99] transition-all shadow-[0_14px_28px_-8px_rgba(245,158,11,0.55),0_4px_12px_-4px_rgba(255,122,89,0.4)] flex items-center justify-center gap-2"
                   >
                     <span>ENTER YOUR HOME FEED</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                   </Link>
                 </div>
               </div>
             ) : (
               <div className="space-y-6 py-4">
-                {/* Progress Animation */}
-                <div className="relative w-20 h-20 mx-auto my-2">
-                  <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral blur-xl opacity-75 animate-pulse" />
-                  <div className="relative w-full h-full rounded-full bg-[#080D18] border-2 border-brand-caribbeanSea flex items-center justify-center shadow-inner">
-                    <span className="text-3xl animate-spin">
-                      ✨
-                    </span>
+                <div className="relative w-16 h-16 mx-auto my-2">
+                  <div className="w-full h-full rounded-full bg-gradient-to-tr from-[#00C2A8] via-[#0EA5E9] to-[#FF7A59] p-[2.5px]">
+                    <div className="w-full h-full rounded-full bg-[#FFFDF9] flex items-center justify-center">
+                      <Sparkles className="w-7 h-7 text-[#E05A3B] animate-pulse" />
+                    </div>
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <span className="px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-brand-caribbeanSea/15 text-brand-caribbeanSea border border-brand-caribbeanSea/30 inline-block">
-                    Fortune-100 Provisioning
-                  </span>
-                  <h2 className="text-2xl font-extrabold text-white tracking-tight">
+                  <h2 className="font-serif text-2xl font-bold text-[#0B1B3B] tracking-tight">
                     Personalizing your Tukubi…
                   </h2>
-                  <p className="text-xs text-brand-sandstone/70 max-w-sm mx-auto">
-                    Establishing your cultural graph, financial center, and curated recommendations.
+                  <p className="text-xs text-[#3B5278] max-w-sm mx-auto font-medium">
+                    Establishing your cultural profile, interests, and home feed.
                   </p>
                 </div>
 
-                {/* Checklist items */}
-                <div className="space-y-2.5 bg-[#080D18] border border-white/10 p-4 rounded-2xl text-left">
-                  {setupTasks.map((t, idx) => (
+                <div className="space-y-2.5 bg-[#F4F7FB] border border-[#CBD5E1] p-4 rounded-2xl text-left">
+                  {setupTasks.map((task, idx) => (
                     <div key={idx} className="flex items-center gap-3 text-xs">
-                      {t.status === 'complete' && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                      {task.status === 'complete' && (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                       )}
-                      {t.status === 'in-progress' && (
-                        <span className="w-4 h-4 border-2 border-brand-caribbeanSea border-t-transparent rounded-full animate-spin flex-shrink-0" />
+                      {task.status === 'in-progress' && (
+                        <span className="w-4 h-4 border-2 border-[#0EA5E9] border-t-transparent rounded-full animate-spin flex-shrink-0" />
                       )}
-                      {t.status === 'pending' && (
-                        <div className="w-4 h-4 rounded-full border border-white/20 flex-shrink-0" />
+                      {task.status === 'pending' && (
+                        <div className="w-4 h-4 rounded-full border border-[#CBD5E1] flex-shrink-0" />
                       )}
                       <span
-                        className={`${
-                          t.status === 'complete'
-                            ? 'text-brand-sandstone font-medium'
-                            : t.status === 'in-progress'
-                            ? 'text-white font-bold'
-                            : 'text-brand-sandstone/40'
-                        }`}
+                        className={
+                          task.status === 'complete'
+                            ? 'text-[#0B1B3B] font-semibold'
+                            : task.status === 'in-progress'
+                            ? 'text-[#0E7490] font-bold'
+                            : 'text-[#64748B]'
+                        }
                       >
-                        {t.label}
+                        {task.label}
                       </span>
                     </div>
                   ))}
@@ -255,7 +241,7 @@ export default function SignupCompletePage() {
             )}
           </div>
         )}
-      </div>
+      </GatewayCard>
     </GatewayShell>
   );
 }

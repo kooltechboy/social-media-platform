@@ -4,8 +4,9 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search, Globe, ShieldCheck, ArrowRight, Check } from 'lucide-react';
 import { GatewayShell } from '../../components/gateway/GatewayShell';
+import { GatewayCard } from '../../components/gateway/GatewayCard';
 import { CARIBBEAN_TERRITORIES } from '../../lib/constants/caribbean-territories';
-import { DIASPORA_COUNTRIES, DIASPORA_CITY_HUBS } from '../../lib/constants/diaspora-hubs';
+import { DIASPORA_CITY_HUBS } from '../../lib/constants/diaspora-hubs';
 import { updateOnboardingIdentity } from '../../lib/social/onboarding-actions';
 import { useTranslation, LOCALES, LOCALE_DETAILS, Locale } from '@caribbean/localization';
 import FounderOnboardingModal from '../../components/recognition/founder-onboarding-modal';
@@ -25,9 +26,10 @@ export default function OnboardingPage() {
     programName: string;
   } | null>(null);
 
-  const filteredTerritories = CARIBBEAN_TERRITORIES.filter((t) =>
-    t.name.toLowerCase().includes(search.toLowerCase()) ||
-    t.iso.toLowerCase().includes(search.toLowerCase())
+  const filteredTerritories = CARIBBEAN_TERRITORIES.filter(
+    (c) =>
+      c.name.toLowerCase().includes(search.toLowerCase()) ||
+      c.iso.toLowerCase().includes(search.toLowerCase())
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -38,7 +40,6 @@ export default function OnboardingPage() {
     try {
       await updateOnboardingIdentity(originIso, isDiaspora ? diasporaId : null, selectedLocale);
 
-      // Attempt to claim Founder status for early adopter
       const res = await fetch('/api/recognition/founders/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -74,31 +75,29 @@ export default function OnboardingPage() {
   };
 
   return (
-    <GatewayShell>
-      <div className="bg-[#0C1322]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/60 relative overflow-hidden">
-        <div className="absolute top-0 left-10 right-10 h-[1px] bg-gradient-to-r from-transparent via-brand-caribbeanSea/40 to-transparent" />
-
+    <GatewayShell activeIslandIso={originIso || undefined}>
+      <GatewayCard>
         <div className="mb-5">
-          <span className="px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-brand-caribbeanSea/15 text-brand-caribbeanSea border border-brand-caribbeanSea/30 inline-block mb-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#0E7490] mb-1">
             {t('onboarding.identity_title')}
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          </p>
+          <h2 className="font-serif text-2xl sm:text-[1.9rem] font-bold text-[#0B1B3B] tracking-tight leading-tight">
             {t('onboarding.welcome')}
           </h2>
-          <p className="text-xs sm:text-sm text-brand-sandstone/60 mt-1">
+          <p className="text-xs sm:text-sm text-[#3B5278] mt-1 font-medium">
             {t('onboarding.identity_subtitle')}
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {/* Language Selection */}
-          <div className="space-y-2 pb-3 border-b border-white/10">
+          <div className="space-y-2 pb-3 border-b border-[#E2E8F0]">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-brand-caribbeanSea" />
+              <label className="text-xs font-bold text-[#0B1B3B] flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-[#0E7490]" />
                 <span>{t('onboarding.choose_language')}</span>
               </label>
-              <span className="text-[10px] text-brand-sandstone/50">
+              <span className="text-[10px] text-[#64748B] font-medium">
                 {t('settings.language')}
               </span>
             </div>
@@ -114,10 +113,10 @@ export default function OnboardingPage() {
                       setSelectedLocale(code);
                       setLocale(code);
                     }}
-                    className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all ${
+                    className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea text-white font-bold shadow-sm'
-                        : 'bg-[#080D18] border-white/5 text-brand-sandstone/70 hover:border-white/20 hover:bg-[#0A111F]'
+                        ? 'bg-[#ECFDFB] border-[#00A892] text-[#0B1B3B] font-bold shadow-sm'
+                        : 'bg-[#F4F7FB] border-[#CBD5E1]/70 text-[#334155] hover:border-[#94A3B8] hover:bg-white'
                     }`}
                   >
                     <span className="text-base flex-shrink-0">{lang.flag}</span>
@@ -130,13 +129,13 @@ export default function OnboardingPage() {
 
           {/* Island Search */}
           <div className="relative flex items-center">
-            <Search className="absolute left-3.5 w-4 h-4 text-brand-sandstone/40 pointer-events-none" />
+            <Search className="absolute left-3.5 w-4 h-4 text-[#64748B] pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('onboarding.search_roots')}
-              className="w-full bg-[#080D18] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-brand-sandstone/40 focus:outline-none focus:border-brand-caribbeanSea transition-all"
+              className="w-full min-h-[42px] bg-[#F4F7FB] hover:bg-[#EDF2F8] focus:bg-white border border-[#CBD5E1] focus:border-[#0EA5E9] focus:ring-4 focus:ring-[#0EA5E9]/15 rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#0B1B3B] placeholder-[#64748B] focus:outline-none transition-all"
             />
           </div>
 
@@ -149,40 +148,40 @@ export default function OnboardingPage() {
                   key={c.iso}
                   type="button"
                   onClick={() => setOriginIso(c.iso)}
-                  className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all ${
+                  className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-brand-caribbeanSea/20 border-brand-caribbeanSea shadow-sm'
-                      : 'bg-[#080D18] border-white/5 hover:border-white/20 hover:bg-[#0A111F]'
+                      ? 'bg-[#ECFDFB] border-[#00A892] shadow-sm ring-1 ring-[#00C2A8]/40'
+                      : 'bg-[#F4F7FB] border-[#CBD5E1]/70 hover:border-[#94A3B8] hover:bg-white'
                   }`}
                 >
                   <span className="text-2xl flex-shrink-0">{c.flag}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-white truncate leading-tight">{c.name}</p>
-                    <p className="text-[10px] text-brand-sandstone/50 uppercase font-semibold">{c.iso}</p>
+                    <p className="text-xs font-bold text-[#0B1B3B] truncate leading-tight">{c.name}</p>
+                    <p className="text-[10px] text-[#475569] uppercase font-semibold">{c.iso}</p>
                   </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-brand-caribbeanSea flex-shrink-0" />}
+                  {isSelected && <Check className="w-3.5 h-3.5 text-[#00A892] flex-shrink-0" />}
                 </button>
               );
             })}
           </div>
 
           {/* Diaspora Toggle */}
-          <div className="space-y-3 pt-3 border-t border-white/10">
+          <div className="space-y-3 pt-3 border-t border-[#E2E8F0]">
             <label className="flex items-center gap-2.5 cursor-pointer select-none group">
               <input
                 type="checkbox"
                 checked={isDiaspora}
                 onChange={(e) => setIsDiaspora(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-700 bg-[#080D18] text-brand-caribbeanSea focus:ring-brand-caribbeanSea"
+                className="w-4 h-4 rounded border-[#94A3B8] bg-white text-[#00A892] accent-[#00A892] focus:ring-[#0EA5E9]"
               />
-              <span className="text-xs font-bold text-brand-sandstone group-hover:text-white transition-colors flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-brand-goldenHour" />
+              <span className="text-xs font-bold text-[#1E3354] group-hover:text-[#0B1B3B] transition-colors flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-[#D97706]" />
                 {t('onboarding.diaspora_question')}
               </span>
             </label>
 
             {isDiaspora && (
-              <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-[#080D18] border border-white/10 max-h-[140px] overflow-y-auto custom-scrollbar animate-fadeIn">
+              <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-[#F4F7FB] border border-[#CBD5E1] max-h-[140px] overflow-y-auto custom-scrollbar animate-fadeIn">
                 {DIASPORA_CITY_HUBS.map((hub) => {
                   const isHubSelected = diasporaId === hub.id;
                   return (
@@ -190,10 +189,10 @@ export default function OnboardingPage() {
                       key={hub.id}
                       type="button"
                       onClick={() => setDiasporaId(hub.id)}
-                      className={`flex items-center gap-2 p-2 rounded-xl border text-left text-xs transition-all ${
+                      className={`flex items-center gap-2 p-2 rounded-xl border text-left text-xs transition-all cursor-pointer ${
                         isHubSelected
-                          ? 'bg-brand-goldenHour/20 border-brand-goldenHour text-white font-bold'
-                          : 'bg-white/5 border-white/5 text-brand-sandstone/70 hover:text-white'
+                          ? 'bg-[#FEF3C7] border-[#F59E0B] text-[#0B1B3B] font-bold'
+                          : 'bg-white border-[#E2E8F0] text-[#334155] hover:border-[#94A3B8]'
                       }`}
                     >
                       <span className="text-base">{hub.flag}</span>
@@ -206,24 +205,24 @@ export default function OnboardingPage() {
           </div>
 
           {/* Privacy Note */}
-          <div className="flex items-center gap-2 text-[11px] text-brand-sandstone/50 bg-white/5 px-3 py-2 rounded-xl">
-            <ShieldCheck className="w-4 h-4 text-brand-caribbeanSea flex-shrink-0" />
+          <div className="flex items-center gap-2 text-[11px] text-[#3B5278] bg-[#F1F5F9] px-3 py-2 rounded-xl border border-[#E2E8F0]">
+            <ShieldCheck className="w-4 h-4 text-[#0E7490] flex-shrink-0" />
             <span>Caribbean identity is optional and private by default.</span>
           </div>
 
           {/* Submit */}
-          <div className="pt-2 border-t border-white/10">
+          <div className="pt-2 border-t border-[#E2E8F0]">
             <button
               type="submit"
               disabled={!originIso || loading}
-              className="w-full py-3.5 px-4 rounded-xl font-black text-sm tracking-wide bg-gradient-to-r from-brand-caribbeanSea via-brand-goldenHour to-brand-sunriseCoral text-[#060A12] hover:opacity-95 active:scale-[0.99] transition-all shadow-lg shadow-brand-caribbeanSea/25 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-h-[48px] py-3.5 px-4 rounded-xl font-extrabold text-sm tracking-wide bg-gradient-to-r from-[#FF7A59] via-[#FB8C4E] to-[#F59E0B] text-[#0B1B3B] hover:brightness-[1.04] active:scale-[0.99] transition-all shadow-[0_14px_28px_-8px_rgba(245,158,11,0.55),0_4px_12px_-4px_rgba(255,122,89,0.4)] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {loading ? (
-                <span className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                <span className="w-4 h-4 border-2 border-[#0B1B3B] border-t-transparent rounded-full animate-spin" />
               ) : (
                 <>
                   <span>{t('onboarding.continue').toUpperCase()}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                 </>
               )}
             </button>
@@ -238,7 +237,7 @@ export default function OnboardingPage() {
             onClose={handleModalClose}
           />
         )}
-      </div>
+      </GatewayCard>
     </GatewayShell>
   );
 }
