@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, ExternalLink, RotateCcw, AlertTriangle, Film } from 'lucide-react';
-import type { ResolvedContentMetadata } from '@caribbean/media';
+import { decodeHtmlEntities, type ResolvedContentMetadata } from '@caribbean/media';
 import TukubiImage from '../ui/tukubi-image';
 
 export const ALLOWED_EMBED_ORIGINS = [
@@ -70,6 +70,7 @@ export default function RichMediaPlayer({
     extra,
   } = metadata;
 
+  const cleanThumbnailUrl = thumbnailUrl ? decodeHtmlEntities(thumbnailUrl).trim() : undefined;
   const isShort = aspectRatio === '9:16' || Boolean(extra?.isShort);
   const targetExternalUrl = canonicalUrl || (metadata as any).normalizedUrl || url;
 
@@ -251,13 +252,15 @@ export default function RichMediaPlayer({
       {playerState === 'fallback' && (
         <div className="relative w-full h-full flex flex-col justify-end p-4 text-left overflow-hidden">
           {/* Preserved High-Resolution Thumbnail Backdrop */}
-          {thumbnailUrl ? (
+          {cleanThumbnailUrl ? (
             <TukubiImage
-              src={thumbnailUrl}
+              src={cleanThumbnailUrl}
               alt={title}
               width={isShort ? 360 : 640}
               height={isShort ? 640 : 360}
               objectFit="cover"
+              useNextImage={false}
+              referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full filter blur-[2px] brightness-50"
             />
           ) : (
@@ -321,13 +324,15 @@ export default function RichMediaPlayer({
           }}
           aria-label={`Play ${title} on ${providerDisplayName}`}
         >
-          {thumbnailUrl ? (
+          {cleanThumbnailUrl ? (
             <TukubiImage
-              src={thumbnailUrl}
+              src={cleanThumbnailUrl}
               alt={title}
               width={isShort ? 360 : 640}
               height={isShort ? 640 : 360}
               objectFit="cover"
+              useNextImage={false}
+              referrerPolicy="no-referrer"
               className="w-full h-full group-hover/thumb:scale-102 transition-transform duration-300"
             />
           ) : (

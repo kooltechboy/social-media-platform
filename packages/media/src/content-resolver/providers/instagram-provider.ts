@@ -78,19 +78,24 @@ export class InstagramProvider extends BaseContentProvider {
     // Try fetching public OpenGraph metadata if available
     try {
       const res = await safeFetch(url.toString(), {
-        timeoutMs: options?.timeoutMs ?? 3500,
+        timeoutMs: options?.timeoutMs ?? 5000,
+        maxRedirects: 5,
         allowPrivateIps: options?.allowPrivateIps,
       });
 
       if (res.ok) {
-        const html = await res.text();
-        const ogTitle = html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']*)["']/i)?.[1];
-        const ogDesc = html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']*)["']/i)?.[1];
-        const ogImage = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']*)["']/i)?.[1];
+        const html = await res.textHead();
+        const ogTitle = this.extractMetaTag(html, 'og:title') || this.extractMetaTag(html, 'twitter:title');
+        const ogDesc = this.extractMetaTag(html, 'og:description') || this.extractMetaTag(html, 'twitter:description');
+        const ogImage =
+          this.extractMetaTag(html, 'og:image:secure_url') ||
+          this.extractMetaTag(html, 'og:image') ||
+          this.extractMetaTag(html, 'twitter:image');
 
         if (ogTitle) title = this.sanitizeText(ogTitle, 140);
         if (ogDesc) description = this.sanitizeText(ogDesc, 280);
-        if (ogImage && ogImage.startsWith('http')) thumbnailUrl = ogImage;
+        const safeImg = this.sanitizeMediaUrl(ogImage, url);
+        if (safeImg) thumbnailUrl = safeImg;
       }
     } catch {
       // Deterministic fallback

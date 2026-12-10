@@ -18,6 +18,7 @@ export interface TukubiImageProps extends Omit<ImageProps, 'src' | 'alt' | 'onLo
   fallbackText?: string;
   showGradientPlaceholder?: boolean;
   useNextImage?: boolean;
+  referrerPolicy?: React.HTMLAttributeReferrerPolicy;
   onLoad?: (e: React.SyntheticEvent<HTMLImageElement>) => void;
   onError?: (e: React.SyntheticEvent<HTMLImageElement>) => void;
   onClick?: (e: React.MouseEvent<HTMLDivElement | HTMLImageElement>) => void;
@@ -49,6 +50,7 @@ export default function TukubiImage({
   fallbackText,
   showGradientPlaceholder = true,
   useNextImage = true,
+  referrerPolicy,
   onLoad,
   onError,
   onClick,
@@ -172,6 +174,7 @@ export default function TukubiImage({
           onError={handleImageError}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
+          referrerPolicy={referrerPolicy}
           style={{
             objectFit,
             objectPosition,

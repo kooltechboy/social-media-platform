@@ -46,27 +46,29 @@ export class AppleProvider extends BaseContentProvider {
       });
 
       if (res.ok) {
-        const html = await res.text();
+        const html = await res.textHead();
 
-        const ogTitleMatch = html.match(/<meta\s+(?:property|name)=["']og:title["']\s+content=["']([^"']+)["']/i) ||
-          html.match(/<title>([^<]+)<\/title>/i);
-        if (ogTitleMatch) {
-          title = this.sanitizeText(ogTitleMatch[1]);
+        const ogTitle =
+          this.extractMetaTag(html, 'og:title') ||
+          html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1];
+        if (ogTitle) {
+          title = this.sanitizeText(ogTitle);
         }
 
-        const ogDescMatch = html.match(/<meta\s+(?:property|name)=["']og:description["']\s+content=["']([^"']+)["']/i);
-        if (ogDescMatch) {
-          description = this.sanitizeText(ogDescMatch[1]);
+        const ogDesc = this.extractMetaTag(html, 'og:description');
+        if (ogDesc) {
+          description = this.sanitizeText(ogDesc);
         }
 
-        const ogImageMatch = html.match(/<meta\s+(?:property|name)=["']og:image["']\s+content=["']([^"']+)["']/i);
-        if (ogImageMatch) {
-          thumbnailUrl = ogImageMatch[1];
+        const ogImage = this.extractMetaTag(html, 'og:image:secure_url') || this.extractMetaTag(html, 'og:image');
+        const safeImg = this.sanitizeMediaUrl(ogImage, url);
+        if (safeImg) {
+          thumbnailUrl = safeImg;
         }
 
-        const ogMusicMusician = html.match(/<meta\s+property=["']music:musician["']\s+content=["']([^"']+)["']/i);
+        const ogMusicMusician = this.extractMetaTag(html, 'music:musician');
         if (ogMusicMusician) {
-          authorName = this.sanitizeText(ogMusicMusician[1]);
+          authorName = this.sanitizeText(ogMusicMusician);
         }
       }
     } catch {

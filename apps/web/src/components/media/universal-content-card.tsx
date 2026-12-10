@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   ExternalLink,
@@ -18,7 +18,7 @@ import {
   Clock,
   Sparkles,
 } from 'lucide-react';
-import type { ResolvedContentMetadata, ContentType } from '@caribbean/media';
+import { decodeHtmlEntities, type ResolvedContentMetadata, type ContentType } from '@caribbean/media';
 import TukubiImage from '../ui/tukubi-image';
 import TukubiAudioPlayer from './tukubi-audio-player';
 import TukubiVideoPlayer from './tukubi-video-player';
@@ -44,10 +44,10 @@ export default function UniversalContentCard({
     provider,
     providerDisplayName,
     contentType,
-    title,
-    description,
-    thumbnailUrl,
-    authorName,
+    title: rawTitle,
+    description: rawDescription,
+    thumbnailUrl: rawThumbnailUrl,
+    authorName: rawAuthorName,
     durationFormatted,
     siteName,
     faviconUrl,
@@ -57,6 +57,30 @@ export default function UniversalContentCard({
     isPlayable,
     extra,
   } = metadata;
+
+  // Defense-in-depth: decode any HTML entities stored in previously cached/saved posts
+  const title = decodeHtmlEntities(rawTitle);
+  const description = rawDescription ? decodeHtmlEntities(rawDescription) : undefined;
+  const thumbnailUrl = rawThumbnailUrl ? decodeHtmlEntities(rawThumbnailUrl).trim() : undefined;
+  const NON_AUTHOR_LABELS = new Set(['share', 'sharer', 'photo', 'photo.php', 'permalink.php', 'p', 'v', 'r']);
+  const authorName =
+    rawAuthorName && !NON_AUTHOR_LABELS.has(rawAuthorName.trim().toLowerCase())
+      ? decodeHtmlEntities(rawAuthorName)
+      : undefined;
+
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
+
+  useEffect(() => {
+    setHeroImageFailed(false);
+  }, [thumbnailUrl]);
+
+  const displayHost = (() => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  })();
 
   // 1. TUKUBI NATIVE AUDIO / DIRECT AUDIO STREAM
   if (contentType === 'audio' && (provider === 'tukubi_sound' || provider === 'direct_media' || extra?.audioUrl || (embedUrl && (embedUrl.endsWith('.wav') || embedUrl.endsWith('.mp3'))))) {
@@ -128,69 +152,153 @@ export default function UniversalContentCard({
           </button>
         )}
 
-        {thumbnailUrl ? (
-          <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 bg-slate-900 border border-white/10 relative">
-            <TukubiImage
-              src={thumbnailUrl}
-              alt={title}
-              width={56}
-              height={56}
-              objectFit="cover"
-              className="w-full h-full"
-            />
-            {contentType === 'video' && (
-              <div className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
-                <Play className="w-4 h-4 fill-current" />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="w-12 h-12 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center shrink-0 text-brand-caribbeanSea">
-            {contentType === 'video' ? (
-              <Film className="w-5 h-5" />
-            ) : contentType === 'audio' ? (
-              <Music className="w-5 h-5" />
-            ) : contentType === 'podcast' ? (
-              <Radio className="w-5 h-5" />
-            ) : (
-              <Globe className="w-5 h-5" />
-            )}
-          </div>
-        )}
-
-        <div className="flex-1 min-w-0 pr-2">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold text-white/50 truncate">
-            {faviconUrl && (
-              <img src={faviconUrl} alt="" className="w-3 h-3 rounded-full shrink-0" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-            )}
-            <span className="truncate">{siteName || providerDisplayName}</span>
-          </div>
-          <h4 className="text-xs font-bold text-white group-hover:text-brand-caribbeanSea transition-colors truncate">
-            {title}
-          </h4>
-          {description && (
-            <p className="text-[11px] text-white/60 truncate">{description}</p>
-          )}
-        </div>
-
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="p-2 rounded-lg text-white/40 group-hover:text-brand-caribbeanSea hover:bg-white/10 transition-colors shrink-0"
-          title={`Open on ${providerDisplayName}`}
-          aria-label={`Open on ${providerDisplayName}`}
+          className="flex items-center gap-3 flex-1 min-w-0 focus:outline-none"
+          aria-label={`Open ${title || providerDisplayName}`}
         >
-          <ExternalLink className="w-4 h-4" />
+          {thumbnailUrl && !heroImageFailed ? (
+            <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 bg-slate-900 border border-white/10 relative">
+              <TukubiImage
+                src={thumbnailUrl}
+                alt={title}
+                width={56}
+                height={56}
+                objectFit="cover"
+                useNextImage={false}
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImageFailed(true)}
+                className="w-full h-full"
+              />
+              {contentType === 'video' && (
+                <div className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
+                  <Play className="w-4 h-4 fill-current" />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="w-12 h-12 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center shrink-0 text-brand-caribbeanSea">
+              {contentType === 'video' ? (
+                <Film className="w-5 h-5" />
+              ) : contentType === 'audio' ? (
+                <Music className="w-5 h-5" />
+              ) : contentType === 'podcast' ? (
+                <Radio className="w-5 h-5" />
+              ) : (
+                <Globe className="w-5 h-5" />
+              )}
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0 pr-2">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold text-white/50 truncate">
+              {faviconUrl && (
+                <img src={faviconUrl} alt="" className="w-3 h-3 rounded-full shrink-0" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              )}
+              <span className="truncate">{siteName || providerDisplayName}</span>
+            </div>
+            <h4 className="text-xs font-bold text-white group-hover:text-brand-caribbeanSea transition-colors truncate">
+              {title}
+            </h4>
+            {description && (
+              <p className="text-[11px] text-white/60 truncate">{description}</p>
+            )}
+          </div>
+
+          <span className="p-2 rounded-lg text-white/40 group-hover:text-brand-caribbeanSea transition-colors shrink-0">
+            <ExternalLink className="w-4 h-4" />
+          </span>
         </a>
       </div>
     );
   }
 
+  const hasInteractivePlayer =
+    contentType === 'video' ||
+    ((contentType === 'audio' || contentType === 'podcast') &&
+      Boolean(embedUrl) &&
+      isSafeEmbedUrl(embedUrl) &&
+      metadata.canEmbed !== false);
+
+  const renderDetailsContent = () => (
+    <div className="p-4 space-y-2">
+      {/* Source Badge */}
+      <div className="flex items-center justify-between text-xs text-white/50">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {faviconUrl && (
+            <img
+              src={faviconUrl}
+              alt=""
+              className="w-3.5 h-3.5 rounded-full shrink-0"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+            />
+          )}
+          <span className="font-bold text-white/75 truncate">{siteName || providerDisplayName}</span>
+          {authorName && (
+            <>
+              <span className="text-white/30">•</span>
+              <span className="truncate max-w-[150px]">{authorName}</span>
+            </>
+          )}
+          {!authorName && displayHost && displayHost.toLowerCase() !== (siteName || providerDisplayName || '').toLowerCase() && (
+            <>
+              <span className="text-white/30">•</span>
+              <span className="truncate max-w-[160px] text-white/45">{displayHost}</span>
+            </>
+          )}
+        </div>
+
+        <ExternalLink className="w-3.5 h-3.5 text-white/40 group-hover:text-brand-caribbeanSea group-hover:translate-x-0.5 transition-all shrink-0" />
+      </div>
+
+      {/* Title */}
+      <h3 className="text-[15px] font-semibold text-white group-hover:text-sky-200 transition-colors line-clamp-2 leading-snug">
+        {String(title)}
+      </h3>
+
+      {/* Description Snippet */}
+      {description ? (
+        <p className="text-[13px] text-brand-mist line-clamp-2 leading-relaxed">
+          {description}
+        </p>
+      ) : null}
+
+      {/* E. PRODUCT / COMMERCE SPECIFIC ATTRS */}
+      {contentType === 'product' && Boolean(extra?.price) && (
+        <div className="flex items-center justify-between pt-1 border-t border-white/10 text-xs">
+          <span className="font-black text-brand-goldenHour text-sm">
+            ${String(extra?.price)} {String(extra?.currency || 'USD')}
+          </span>
+          <span className="text-[11px] text-white/50">External Product</span>
+        </div>
+      )}
+
+      {/* F. EVENT SPECIFIC ATTRS */}
+      {contentType === 'event' && Boolean(extra?.startDate || extra?.location) && (
+        <div className="flex items-center gap-3 pt-1 border-t border-white/10 text-xs text-brand-goldenHour">
+          {Boolean(extra?.startDate) && (
+            <span className="flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{new Date(extra?.startDate as string).toLocaleDateString()}</span>
+            </span>
+          )}
+          {Boolean(extra?.location) && (
+            <span className="flex items-center gap-1 truncate text-white/70">
+              <MapPin className="w-3.5 h-3.5 text-brand-sunriseCoral" />
+              <span className="truncate">{String(extra?.location)}</span>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   // 4. FULL RICH MEDIA CARDS
   return (
     <div
-      className={`group relative rounded-xl bg-[#0A1324]/95 border border-white/[0.09] hover:border-white/[0.16] transition-colors shadow-panel overflow-hidden text-left ${className}`}
+      className={`group relative rounded-xl bg-[#0A1324]/95 border border-white/[0.09] hover:border-brand-caribbeanSea/35 transition-colors shadow-panel overflow-hidden text-left ${className}`}
     >
       {/* Remove preview button (used in Composer) */}
       {onRemove && (
@@ -204,126 +312,71 @@ export default function UniversalContentCard({
         </button>
       )}
 
-      {/* A. CONTROLLED VIDEO PLAYER WITH STATE MACHINE & GRACEFUL FALLBACK */}
-      {contentType === 'video' && (
-        <RichMediaPlayer
-          metadata={metadata}
-          aspectRatio={aspectRatio}
-        />
-      )}
-
-      {/* B. AUDIO / PODCAST EMBED (Spotify, Apple, SoundCloud) */}
-      {(contentType === 'audio' || contentType === 'podcast') && embedUrl && isSafeEmbedUrl(embedUrl) && metadata.canEmbed !== false && (
-        <div className="w-full h-[152px] bg-black/40 border-b border-white/8 overflow-hidden">
-          <iframe
-            src={embedUrl}
-            className="w-full h-full border-0"
-            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-            loading="lazy"
-            referrerPolicy="strict-origin-when-cross-origin"
-            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
-            title={title}
-          />
-        </div>
-      )}
-
-      {/* C. HERO IMAGE FOR ARTICLES, PRODUCTS & DIRECT IMAGES */}
-      {contentType !== 'video' && !((contentType === 'audio' || contentType === 'podcast') && embedUrl && isSafeEmbedUrl(embedUrl) && metadata.canEmbed !== false) && thumbnailUrl && (
-        <div className={`relative w-full ${contentType === 'image' ? 'max-h-96 bg-black/80 flex items-center justify-center' : 'aspect-[1.91/1] max-h-64 bg-slate-900'} overflow-hidden`}>
-          <TukubiImage
-            src={thumbnailUrl}
-            alt={title}
-            width={600}
-            height={contentType === 'image' ? 600 : 315}
-            objectFit={contentType === 'image' ? 'contain' : 'cover'}
-            className="w-full h-full group-hover:scale-101 transition-transform duration-300"
-          />
-          {contentType !== 'image' && (
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+      {hasInteractivePlayer ? (
+        <>
+          {/* A. CONTROLLED VIDEO PLAYER WITH STATE MACHINE & GRACEFUL FALLBACK */}
+          {contentType === 'video' && (
+            <RichMediaPlayer
+              metadata={{ ...metadata, title, description, thumbnailUrl }}
+              aspectRatio={aspectRatio}
+            />
           )}
-        </div>
-      )}
 
-      {/* D. CONTENT DETAILS & CALL-TO-ACTION */}
-      <div className="p-4 space-y-2">
-        {/* Source Badge */}
-        <div className="flex items-center justify-between text-xs text-white/50">
-          <div className="flex items-center gap-1.5">
-            {faviconUrl && (
-              <img
-                src={faviconUrl}
-                alt=""
-                className="w-3.5 h-3.5 rounded-full shrink-0"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+          {/* B. AUDIO / PODCAST EMBED (Spotify, Apple, SoundCloud) */}
+          {(contentType === 'audio' || contentType === 'podcast') && embedUrl && isSafeEmbedUrl(embedUrl) && metadata.canEmbed !== false && (
+            <div className="w-full h-[152px] bg-black/40 border-b border-white/8 overflow-hidden">
+              <iframe
+                src={embedUrl}
+                className="w-full h-full border-0"
+                allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                loading="lazy"
+                referrerPolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
+                title={title}
               />
-            )}
-            <span className="font-bold text-white/70">{siteName || providerDisplayName}</span>
-            {authorName && (
-              <>
-                <span className="text-white/30">•</span>
-                <span className="truncate max-w-[150px]">{authorName}</span>
-              </>
-            )}
-          </div>
+            </div>
+          )}
 
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-brand-mist">
-            {contentType}
-          </span>
-        </div>
-
-        {/* Title */}
-        <h3 className="text-[15px] font-semibold text-white group-hover:text-sky-200 transition-colors line-clamp-2 leading-snug">
-          {String(title)}
-        </h3>
-
-        {/* Description Snippet */}
-        {description ? (
-          <p className="text-[13px] text-brand-mist line-clamp-2 leading-relaxed">
-            {description}
-          </p>
-        ) : null}
-
-        {/* E. PRODUCT / COMMERCE SPECIFIC ATTRS */}
-        {contentType === 'product' && Boolean(extra?.price) && (
-          <div className="flex items-center justify-between pt-1 border-t border-white/10 text-xs">
-            <span className="font-black text-brand-goldenHour text-sm">
-              ${String(extra?.price)} {String(extra?.currency || 'USD')}
-            </span>
-            <span className="text-[11px] text-white/50">External Product</span>
-          </div>
-        )}
-
-        {/* F. EVENT SPECIFIC ATTRS */}
-        {contentType === 'event' && Boolean(extra?.startDate || extra?.location) && (
-          <div className="flex items-center gap-3 pt-1 border-t border-white/10 text-xs text-brand-goldenHour">
-            {Boolean(extra?.startDate) && (
-              <span className="flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>{new Date(extra?.startDate as string).toLocaleDateString()}</span>
-              </span>
-            )}
-            {Boolean(extra?.location) && (
-              <span className="flex items-center gap-1 truncate text-white/70">
-                <MapPin className="w-3.5 h-3.5 text-brand-sunriseCoral" />
-                <span className="truncate">{String(extra?.location)}</span>
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* G. ACTION FOOTER */}
-        <div className="pt-2 flex items-center justify-between">
+          {/* Clickable details footer for interactive media cards */}
           <a
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-caribbeanSea hover:text-sky-300 transition-colors group/link"
+            className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-caribbeanSea"
           >
-            <span>Open on {providerDisplayName}</span>
-            <ExternalLink className="w-3.5 h-3.5 group-hover/link:translate-x-0.5 transition-transform" />
+            {renderDetailsContent()}
           </a>
-        </div>
-      </div>
+        </>
+      ) : (
+        /* C. STANDARD RICH LINK CARD — Entire card (image + text) is clickable like Facebook/Instagram/X */
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-caribbeanSea"
+        >
+          {thumbnailUrl && !heroImageFailed && (
+            <div className={`relative w-full ${contentType === 'image' ? 'max-h-96 bg-black/80 flex items-center justify-center' : 'aspect-[1.91/1] max-h-72 bg-slate-900'} overflow-hidden`}>
+              <TukubiImage
+                src={thumbnailUrl}
+                alt={title}
+                width={600}
+                height={contentType === 'image' ? 600 : 315}
+                objectFit={contentType === 'image' ? 'contain' : 'cover'}
+                useNextImage={false}
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImageFailed(true)}
+                className="w-full h-full group-hover:scale-101 transition-transform duration-300"
+              />
+              {contentType !== 'image' && (
+                <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
+              )}
+            </div>
+          )}
+
+          {renderDetailsContent()}
+        </a>
+      )}
     </div>
   );
 }

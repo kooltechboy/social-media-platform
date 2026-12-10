@@ -166,13 +166,14 @@ export class YouTubeProvider extends BaseContentProvider {
           allowPrivateIps: options?.allowPrivateIps,
         });
         if (res.ok) {
-          const html = await res.text();
-          const ogTitle = html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']*)["']/i)?.[1];
-          const ogDesc = html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']*)["']/i)?.[1];
-          const ogImage = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']*)["']/i)?.[1];
+          const html = await res.textHead();
+          const ogTitle = this.extractMetaTag(html, 'og:title');
+          const ogDesc = this.extractMetaTag(html, 'og:description');
+          const ogImage = this.extractMetaTag(html, 'og:image:secure_url') || this.extractMetaTag(html, 'og:image');
           if (ogTitle) title = this.sanitizeText(ogTitle);
           if (ogDesc) description = this.sanitizeText(ogDesc);
-          if (ogImage && ogImage.startsWith('http')) thumbnailUrl = ogImage;
+          const safeImg = this.sanitizeMediaUrl(ogImage, url);
+          if (safeImg) thumbnailUrl = safeImg;
         }
       } catch {
         // Safe fallback

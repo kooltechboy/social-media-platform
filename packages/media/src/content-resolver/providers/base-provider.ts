@@ -12,6 +12,66 @@ import {
   ResolvedContentMetadata,
 } from '../types';
 import { extractDomain, normalizeUrl } from '../url-detector';
+import { isSafePublicUrl } from '../ssrf-guard';
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '—',
+  ndash: '–',
+  middot: '·',
+  bull: '•',
+  hellip: '…',
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+};
+
+/**
+ * Decodes named, decimal numeric (&#064;), and hexadecimal numeric (&#x1f334;) HTML entities.
+ * Safe for both human-facing metadata text and OpenGraph image/media URLs (e.g. Facebook signed CDN URLs).
+ */
+export function decodeHtmlEntities(input?: string | null): string {
+  if (!input || typeof input !== 'string') return '';
+
+  return input.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/g, (match, hex, dec, named) => {
+    if (hex) {
+      const cp = parseInt(hex, 16);
+      if (cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return match;
+        }
+      }
+      return match;
+    }
+    if (dec) {
+      const cp = parseInt(dec, 10);
+      if (cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return match;
+        }
+      }
+      return match;
+    }
+    if (named) {
+      const replacement = NAMED_HTML_ENTITIES[named.toLowerCase()];
+      if (replacement !== undefined) return replacement;
+    }
+    return match;
+  });
+}
 
 export abstract class BaseContentProvider implements ContentProvider {
   abstract readonly name: ContentProviderName;
@@ -44,7 +104,52 @@ export abstract class BaseContentProvider implements ContentProvider {
   }
 
   /**
-   * Sanitizes human-facing strings (removes HTML tags, decodes common entities, truncates safely).
+   * Extracts a <meta> tag's raw content by property or name regardless of attribute order.
+   * Callers should pass text through sanitizeText() and URLs through sanitizeMediaUrl().
+   */
+  protected extractMetaTag(html: string, nameOrProperty: string): string | undefined {
+    const escaped = nameOrProperty.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern1 = new RegExp(
+      `<meta\\s+[^>]*(?:property|name)=["']${escaped}["'][^>]*content=["']([^"']*)["']`,
+      'i'
+    );
+    const match1 = html.match(pattern1);
+    if (match1 && match1[1]) return match1[1].trim();
+
+    const pattern2 = new RegExp(
+      `<meta\\s+[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${escaped}["']`,
+      'i'
+    );
+    const match2 = html.match(pattern2);
+    if (match2 && match2[1]) return match2[1].trim();
+
+    return undefined;
+  }
+
+  /**
+   * Decodes HTML entities in an extracted media/thumbnail URL, resolves relative paths,
+   * and verifies it is a safe public http/https destination.
+   */
+  protected sanitizeMediaUrl(rawUrl?: string | null, baseUrl?: URL): string | undefined {
+    if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+    const decoded = decodeHtmlEntities(rawUrl).trim();
+    if (!decoded) return undefined;
+
+    let resolved = decoded;
+    if (!/^https?:\/\//i.test(resolved)) {
+      if (!baseUrl) return undefined;
+      try {
+        resolved = new URL(resolved, baseUrl).toString();
+      } catch {
+        return undefined;
+      }
+    }
+
+    return isSafePublicUrl(resolved) ? resolved : undefined;
+  }
+
+  /**
+   * Sanitizes human-facing strings (removes HTML tags, decodes common/numeric/hex entities, truncates safely).
    */
   protected sanitizeText(input?: string | null, maxLength = 300): string {
     if (!input || typeof input !== 'string') return '';
@@ -52,17 +157,8 @@ export abstract class BaseContentProvider implements ContentProvider {
     // Strip raw HTML tags first
     let clean = input.replace(/<\/?[a-zA-Z][^>]*>/g, '');
 
-    // Decode common HTML entities
-    clean = clean
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&#x27;/g, "'")
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&mdash;/g, '—')
-      .replace(/&ndash;/g, '–');
+    // Decode named, decimal, and hex HTML entities
+    clean = decodeHtmlEntities(clean);
 
     // Collapse multiple whitespace
     clean = clean.replace(/\s+/g, ' ').trim();
@@ -108,7 +204,7 @@ export abstract class BaseContentProvider implements ContentProvider {
       contentType: params.contentType,
       title: this.sanitizeText(params.title, 160) || this.displayName,
       description: this.sanitizeText(params.description, 350) || undefined,
-      thumbnailUrl: params.thumbnailUrl,
+      thumbnailUrl: params.thumbnailUrl ? decodeHtmlEntities(params.thumbnailUrl).trim() : undefined,
       authorName: this.sanitizeText(params.authorName, 80) || undefined,
       authorUrl: params.authorUrl,
       durationSeconds: params.durationSeconds,

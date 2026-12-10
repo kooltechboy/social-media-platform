@@ -53,21 +53,7 @@ export class GenericWebProvider extends BaseContentProvider {
   }
 
   private extractMeta(html: string, nameOrProperty: string): string | undefined {
-    const pattern1 = new RegExp(
-      `<meta\\s+[^>]*(?:property|name)=["']${nameOrProperty}["'][^>]*content=["']([^"']*)["']`,
-      'i'
-    );
-    const match1 = html.match(pattern1);
-    if (match1 && match1[1]) return match1[1];
-
-    const pattern2 = new RegExp(
-      `<meta\\s+[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${nameOrProperty}["']`,
-      'i'
-    );
-    const match2 = html.match(pattern2);
-    if (match2 && match2[1]) return match2[1];
-
-    return undefined;
+    return this.extractMetaTag(html, nameOrProperty);
   }
 
   private extractTitle(html: string): string | undefined {
@@ -120,14 +106,11 @@ export class GenericWebProvider extends BaseContentProvider {
     const metaDesc = this.extractMeta(html, 'description');
     const description = this.sanitizeText(ogDesc || twitterDesc || metaDesc, 300);
 
-    let ogImage = this.extractMeta(html, 'og:image') || this.extractMeta(html, 'twitter:image');
-    if (ogImage && !ogImage.startsWith('http')) {
-      try {
-        ogImage = new URL(ogImage, url).toString();
-      } catch {
-        ogImage = undefined;
-      }
-    }
+    const rawOgImage =
+      this.extractMeta(html, 'og:image:secure_url') ||
+      this.extractMeta(html, 'og:image') ||
+      this.extractMeta(html, 'twitter:image');
+    let ogImage = this.sanitizeMediaUrl(rawOgImage, url);
     if (ogImage && this.isDangerousExtractedMediaUrl(ogImage)) {
       ogImage = undefined;
     }
@@ -213,7 +196,7 @@ export class GenericWebProvider extends BaseContentProvider {
         return this.buildFallback(url, `HTTP Error ${res.status}`);
       }
 
-      const html = await res.text();
+      const html = await res.textHead();
       return this.parseHtmlMetadata(html, url);
     } catch (err: any) {
       return this.buildFallback(url, err?.message || 'Resolution failed');

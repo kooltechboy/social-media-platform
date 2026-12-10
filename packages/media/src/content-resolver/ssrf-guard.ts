@@ -21,6 +21,8 @@ export interface SafeFetchResult {
   url: string;
   headers: Headers;
   text: () => Promise<string>;
+  /** Reads up to maxBytes (default 512KB) and stops early once </head> is reached, without throwing on large pages. */
+  textHead: (maxBytes?: number) => Promise<string>;
   json: <T = unknown>() => Promise<T>;
   blob: () => Promise<Blob>;
 }
@@ -33,7 +35,7 @@ export class SsrfSecurityError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;
-const DEFAULT_MAX_REDIRECTS = 3;
+const DEFAULT_MAX_REDIRECTS = 5;
 const DEFAULT_MAX_SIZE_BYTES = 2 * 1024 * 1024; // 2MB
 const TUKUBI_USER_AGENT =
   'TukubiBot/1.0 (+https://tukubi.com/bot; Caribbean Content & Media Resolver)';
@@ -304,17 +306,9 @@ export async function safeFetch(
         continue;
       }
 
-      // Check Content-Length if present
+      // Check Content-Length if present (note: textHead() can still safely read HTML head of large pages if caller opts in)
       const contentLengthHeader = response.headers.get('content-length');
-      if (contentLengthHeader) {
-        const length = parseInt(contentLengthHeader, 10);
-        if (!isNaN(length) && length > maxSizeBytes) {
-          throw new SsrfSecurityError(
-            `Response payload size ${length} bytes exceeds maximum allowed limit ${maxSizeBytes} bytes`,
-            'PAYLOAD_TOO_LARGE'
-          );
-        }
-      }
+      const parsedContentLength = contentLengthHeader ? parseInt(contentLengthHeader, 10) : NaN;
 
       return {
         ok: response.ok,
@@ -322,7 +316,49 @@ export async function safeFetch(
         statusText: response.statusText,
         url: validatedUrl.toString(),
         headers: response.headers,
+        textHead: async (maxHeadBytes = 512 * 1024) => {
+          const reader = response.body?.getReader();
+          if (!reader) {
+            const txt = await response.text();
+            return txt.slice(0, maxHeadBytes);
+          }
+
+          const decoder = new TextDecoder('utf-8');
+          let accumulated = '';
+          let totalBytes = 0;
+
+          try {
+            while (totalBytes < maxHeadBytes) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                const remaining = maxHeadBytes - totalBytes;
+                const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+                totalBytes += slice.length;
+                accumulated += decoder.decode(slice, { stream: true });
+                if (/<\/head>/i.test(accumulated)) {
+                  break;
+                }
+              }
+            }
+            accumulated += decoder.decode();
+          } finally {
+            try {
+              await reader.cancel();
+            } catch {
+              // Ignore cancel errors
+            }
+          }
+
+          return accumulated;
+        },
         text: async () => {
+          if (!isNaN(parsedContentLength) && parsedContentLength > maxSizeBytes) {
+            throw new SsrfSecurityError(
+              `Response payload size ${parsedContentLength} bytes exceeds maximum allowed limit ${maxSizeBytes} bytes`,
+              'PAYLOAD_TOO_LARGE'
+            );
+          }
           // Read with size cap
           const reader = response.body?.getReader();
           if (!reader) {

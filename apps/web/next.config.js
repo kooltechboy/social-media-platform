@@ -18,7 +18,7 @@ const TUKUBI_CSP = [
   // API/WebSocket connections: Supabase, Stripe, PayPal, self, Sentry, Mux, Cloudflare
   "connect-src 'self' https://*.supabase.co https://*.supabase.in wss://*.supabase.co https://api.stripe.com https://www.paypal.com https://api.paypal.com https://openrouter.ai https://api.openrouter.ai https://*.sentry.io https://stream.mux.com https://videodelivery.net",
   // Frames: Stripe hosted payment UI, PayPal Smart Buttons, and whitelisted RichMediaPlayer embed origins
-  "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://www.paypal.com https://www.sandbox.paypal.com https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com https://player.twitch.tv https://clips.twitch.tv https://www.loom.com https://open.spotify.com https://w.soundcloud.com https://embed.podcasts.apple.com https://embed.music.apple.com https://www.tiktok.com",
+  "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://www.paypal.com https://www.sandbox.paypal.com https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com https://player.twitch.tv https://clips.twitch.tv https://www.loom.com https://open.spotify.com https://w.soundcloud.com https://embed.podcasts.apple.com https://embed.music.apple.com https://www.tiktok.com https://www.facebook.com https://web.facebook.com https://www.instagram.com",
   // Media: self + Supabase Storage + Mux + Cloudflare Stream for audio/video
   "media-src 'self' blob: https://*.supabase.co https://*.supabase.in https://stream.mux.com https://videodelivery.net",
   // Workers: service worker from same origin
