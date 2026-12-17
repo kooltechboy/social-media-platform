@@ -345,6 +345,8 @@ export async function uploadSoundAction(formData: FormData): Promise<SoundAction
 
   if (insertError) {
     console.error('[uploadSoundAction] DB insert error:', insertError);
+    // Clean up orphaned storage object so failed DB writes do not leak up to 25MB files
+    await supabase.storage.from('caribbean-sounds').remove([uploadData.path]).catch(() => {});
     return { success: false, error: `Failed to register sound: ${insertError.message}` };
   }
 

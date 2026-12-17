@@ -6,11 +6,17 @@ import {
 } from '../../../../lib/supabase/server';
 
 export async function POST(request: NextRequest) {
+  let body: any;
   try {
-    const body = await request.json();
-    const { adId, placement = 'feed' } = body;
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+  }
 
-    if (!adId) {
+  try {
+    const { adId, placement = 'feed' } = body || {};
+
+    if (!adId || typeof adId !== 'string') {
       return NextResponse.json({ error: 'adId is required' }, { status: 400 });
     }
 
@@ -21,63 +27,41 @@ export async function POST(request: NextRequest) {
 
     const user = await getCurrentUser().catch(() => null);
 
-    // 1. Primary path: atomic server-computed spend + impression + double-entry ledger RPC
-    if (typeof (supabase as any).rpc === 'function') {
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        'record_ad_impression_and_spend',
-        {
-          p_ad_id: adId,
-          p_viewer_id: user?.id || null,
-          p_placement: placement,
-          p_cost_minor: 0,
-        }
-      );
+    // Atomic server-computed spend + impression + double-entry ledger RPC (no unguarded fallback)
+    if (typeof (supabase as any).rpc !== 'function') {
+      return NextResponse.json({ error: 'Impression billing RPC unavailable' }, { status: 503 });
+    }
 
-      if (!rpcError && rpcData) {
-        if (rpcData.recorded === false) {
-          return NextResponse.json(
-            { success: false, reason: rpcData.reason || 'Impression not billable' },
-            { status: 400 }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          impressionId: rpcData.impression_id,
-          deduplicated: Boolean(rpcData.deduplicated),
-        });
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      'record_ad_impression_and_spend',
+      {
+        p_ad_id: adId,
+        p_viewer_id: user?.id || null,
+        p_placement: placement,
+        p_cost_minor: 0,
       }
+    );
+
+    if (rpcError) {
+      console.error('[ads/impression] record_ad_impression_and_spend RPC failed:', rpcError);
+      return NextResponse.json(
+        { success: false, error: 'Failed to record billable impression' },
+        { status: 503 }
+      );
     }
 
-    // 2. Fallback path: derive cost from ad_sets configuration and insert impression
-    const { data: adRecord } = await supabase
-      .from('ads')
-      .select('ad_sets(bid_cpm_minor)')
-      .eq('id', adId)
-      .maybeSingle();
-
-    let serverCostMinor = 0;
-    if (adRecord && adRecord.ad_sets) {
-      const adSet = Array.isArray(adRecord.ad_sets) ? adRecord.ad_sets[0] : adRecord.ad_sets;
-      const cpm = Number((adSet as any)?.bid_cpm_minor) || 0;
-      serverCostMinor = Math.max(0, Math.round(cpm / 1000));
+    if (rpcData?.recorded === false) {
+      return NextResponse.json(
+        { success: false, reason: rpcData.reason || 'Impression not billable' },
+        { status: 400 }
+      );
     }
 
-    const { data, error } = await supabase
-      .from('ad_impressions')
-      .insert({
-        ad_id: adId,
-        viewer_id: user?.id || null,
-        placement,
-        cost_minor: serverCostMinor,
-      })
-      .select('id')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-    }
-
-    return NextResponse.json({ success: true, impressionId: data?.id });
+    return NextResponse.json({
+      success: true,
+      impressionId: rpcData?.impression_id ?? null,
+      deduplicated: Boolean(rpcData?.deduplicated),
+    });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Impression logging failure' },

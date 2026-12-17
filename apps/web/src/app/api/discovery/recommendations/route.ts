@@ -5,7 +5,8 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const country = searchParams.get('country') || undefined;
-    const limit = parseInt(searchParams.get('limit') || '12', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '12', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 12;
 
     const recommendations = await fetchPeopleYouMayKnowAction({
       countryIso: country,

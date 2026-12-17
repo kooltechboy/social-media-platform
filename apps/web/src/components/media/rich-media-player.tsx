@@ -112,10 +112,10 @@ export default function RichMediaPlayer({
           payload = JSON.parse(payload);
         }
 
-        // 1. YouTube IFrame API error trap (101 / 150 = embedding forbidden by owner; 100 = video removed/private; 2/5 = invalid param)
+        // 1. YouTube IFrame API error trap (only on 'onError' — NOT 'onStateChange' where info 2 = paused, 5 = cued)
         if (
-          payload?.event === 'onError' ||
-          (typeof payload?.info === 'number' && [2, 5, 100, 101, 150].includes(payload.info))
+          payload?.event === 'onError' &&
+          (payload?.info === undefined || [2, 5, 100, 101, 150].includes(Number(payload.info)))
         ) {
           triggerFallback('Playback restricted by content creator.');
           return;

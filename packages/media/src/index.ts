@@ -34,21 +34,40 @@ export interface MediaAccessibilityCheck {
   error?: string;
 }
 
+import { isSafePublicUrl, assertSafeUrl } from './content-resolver/ssrf-guard';
+
 export async function verifyMediaUrlAccessible(
   url: string,
   timeoutMs: number = 8000
 ): Promise<MediaAccessibilityCheck> {
   try {
+    if (!isSafePublicUrl(url)) {
+      return {
+        accessible: false,
+        error: 'URL blocked by SSRF security policy',
+      };
+    }
+    await assertSafeUrl(url);
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     let res: Response;
     try {
-      res = await fetch(url, { method: 'HEAD', signal: controller.signal });
+      res = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: controller.signal });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (loc) {
+          const nextUrl = new URL(loc, url).toString();
+          await assertSafeUrl(nextUrl);
+          res = await fetch(nextUrl, { method: 'HEAD', redirect: 'manual', signal: controller.signal });
+        }
+      }
       if (res.status === 405 || !res.ok) {
         res = await fetch(url, {
           method: 'GET',
           headers: { Range: 'bytes=0-1023' },
+          redirect: 'manual',
           signal: controller.signal,
         });
       }
@@ -56,6 +75,7 @@ export async function verifyMediaUrlAccessible(
       res = await fetch(url, {
         method: 'GET',
         headers: { Range: 'bytes=0-1023' },
+        redirect: 'manual',
         signal: controller.signal,
       });
     } finally {

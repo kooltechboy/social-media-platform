@@ -200,11 +200,15 @@ export function LiveScreen({ navigation }: any = {}) {
         data: { user },
       } = await supabase.auth.getUser();
       if (user) {
-        await supabase.from('live_messages').insert({
+        const { error: insertErr } = await supabase.from('live_messages').insert({
           livestream_id: activeStream.id,
           sender_id: user.id,
           body: text,
         });
+        if (insertErr) {
+          setChatInput(text);
+          Alert.alert('Message Not Sent', insertErr.message || 'Could not send live chat message.');
+        }
       } else {
         setChatMessages((prev) => [
           ...prev,
@@ -212,7 +216,8 @@ export function LiveScreen({ navigation }: any = {}) {
         ]);
       }
     } catch {
-      // Non-blocking
+      setChatInput(text);
+      Alert.alert('Message Not Sent', 'Unable to deliver your message right now.');
     }
   };
 

@@ -106,8 +106,14 @@ export class ContentResolverEngine {
     // 1. Check in-memory LRU cache
     if (!options?.forceRefresh) {
       const cached = this.memoryCache.get(normalized);
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.data;
+      if (cached) {
+        if (cached.expiresAt > Date.now()) {
+          // True LRU: refresh recency order on hit
+          this.memoryCache.delete(normalized);
+          this.memoryCache.set(normalized, cached);
+          return cached.data;
+        }
+        this.memoryCache.delete(normalized);
       }
     }
 
@@ -195,13 +201,21 @@ export class ContentResolverEngine {
   }
 
   private setMemoryCache(key: string, data: ResolvedContentMetadata): void {
-    if (this.memoryCache.size >= this.maxCacheEntries) {
+    // Do not poison the 1-hour cache with transient fallback/failed resolutions; use a short 30s TTL
+    const ttlMs =
+      data.status === 'fallback' || data.status === 'failed'
+        ? Math.min(30_000, this.defaultTtlMs)
+        : this.defaultTtlMs;
+
+    if (this.memoryCache.has(key)) {
+      this.memoryCache.delete(key);
+    } else if (this.memoryCache.size >= this.maxCacheEntries) {
       const oldestKey = this.memoryCache.keys().next().value;
       if (oldestKey) this.memoryCache.delete(oldestKey);
     }
     this.memoryCache.set(key, {
       data,
-      expiresAt: Date.now() + this.defaultTtlMs,
+      expiresAt: Date.now() + ttlMs,
     });
   }
 

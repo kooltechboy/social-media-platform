@@ -7,7 +7,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const q = searchParams.get('q') || '';
-  const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '10', 10), 1), 30);
+  const rawLimit = Number.parseInt(searchParams.get('limit') || '10', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 30) : 10;
 
   if (!q.trim()) {
     return NextResponse.json({ results: [] });

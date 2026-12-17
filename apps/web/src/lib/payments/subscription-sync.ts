@@ -227,22 +227,38 @@ export async function activatePlatformSubscription(
     .eq('id', params.tierId)
     .maybeSingle();
 
+  let inferredBillingInterval: 'monthly' | 'annual' | undefined = params.billingInterval;
+
   if (params.providerPlanId) {
     const envVar = PAYPAL_PLAN_ENV_MAP[params.tierId];
     const hasEnvOverride = Boolean(
       envVar && typeof process !== 'undefined' && process.env?.[envVar]?.trim()
     );
-    const expectedPlanId = hasEnvOverride
+    const expectedMonthlyPlanId = hasEnvOverride
       ? resolvePayPalPlanId(params.tierId)
       : resolvePayPalPlanId(tier?.paypal_plan_id || params.tierId);
 
-    if (params.providerPlanId !== expectedPlanId) {
+    const annualEnvVar = `PAYPAL_PLAN_${params.tierId.toUpperCase()}_ANNUAL`;
+    const annualEnvValue =
+      typeof process !== 'undefined' ? process.env?.[annualEnvVar]?.trim() : undefined;
+    const expectedAnnualPlanId =
+      annualEnvValue ||
+      (tier?.paypal_plan_id_annual ? resolvePayPalPlanId(tier.paypal_plan_id_annual) : null);
+
+    const matchesMonthly = params.providerPlanId === expectedMonthlyPlanId;
+    const matchesAnnual = Boolean(expectedAnnualPlanId && params.providerPlanId === expectedAnnualPlanId);
+
+    if (!matchesMonthly && !matchesAnnual) {
       return {
         activated: false,
         tierId: params.tierId,
         businessId: null,
-        error: `PayPal plan_id mismatch: expected ${expectedPlanId}, got ${params.providerPlanId}`,
+        error: `PayPal plan_id mismatch: expected ${expectedMonthlyPlanId}${expectedAnnualPlanId ? ` or ${expectedAnnualPlanId}` : ''}, got ${params.providerPlanId}`,
       };
+    }
+
+    if (matchesAnnual && !matchesMonthly) {
+      inferredBillingInterval = 'annual';
     }
   }
 
@@ -261,7 +277,7 @@ export async function activatePlatformSubscription(
   }
 
   const billingInterval: 'monthly' | 'annual' =
-    params.billingInterval === 'annual' ? 'annual' : 'monthly';
+    inferredBillingInterval === 'annual' ? 'annual' : 'monthly';
   const durationDays = billingInterval === 'annual' ? 365 : 30;
   const nowIso = new Date().toISOString();
   const periodStart = params.periodStart || nowIso;

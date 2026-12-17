@@ -96,14 +96,12 @@ const nextConfig = {
         protocol: 'https',
         hostname: 'img.youtube.com',
       },
-      {
-        protocol: 'http',
-        hostname: '127.0.0.1',
-      },
-      {
-        protocol: 'http',
-        hostname: 'localhost',
-      },
+      ...(process.env.NODE_ENV !== 'production'
+        ? [
+            { protocol: 'http', hostname: '127.0.0.1' },
+            { protocol: 'http', hostname: 'localhost' },
+          ]
+        : []),
     ],
   },
   async headers() {
@@ -124,7 +122,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: TUKUBI_CSP,
+            value: `${TUKUBI_CSP}; frame-ancestors 'none'`,
           },
         ],
       },
@@ -172,6 +170,12 @@ module.exports = withSentryConfig(nextConfig, {
   authToken: process.env.SENTRY_AUTH_TOKEN,
   widenClientFileUpload: true,
   tunnelRoute: '/monitoring',
-  hideSourceMaps: true,
-  disableLogger: true,
+  sourcemaps: {
+    deleteSourcemapsAfterUpload: true,
+  },
+  webpack: {
+    treeshake: {
+      removeDebugLogging: true,
+    },
+  },
 });

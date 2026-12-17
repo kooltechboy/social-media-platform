@@ -48,10 +48,9 @@ export class ModelRouter {
     const modelsToTry = [this.defaultModel, ...OPENROUTER_FREE_MODELS.filter((m) => m !== this.defaultModel)];
 
     for (const model of modelsToTry) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
-
         const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
@@ -67,8 +66,6 @@ export class ModelRouter {
           signal: controller.signal,
         });
 
-        clearTimeout(timeout);
-
         if (res.ok) {
           const data = await res.json();
           const content = data.choices?.[0]?.message?.content?.trim();
@@ -82,6 +79,8 @@ export class ModelRouter {
         }
       } catch {
         // Continue to next model in fallback chain
+      } finally {
+        clearTimeout(timeout);
       }
     }
 

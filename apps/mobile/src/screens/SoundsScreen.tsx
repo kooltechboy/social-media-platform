@@ -70,9 +70,12 @@ export function SoundsScreen({ navigation }: any = {}) {
         query = query.eq('country_iso', activeTerritory);
       }
       if (searchQuery.trim()) {
-        query = query.or(
-          `title.ilike.%${searchQuery.trim()}%,artist.ilike.%${searchQuery.trim()}%`
-        );
+        const safeSearch = searchQuery.trim().replace(/[,()%*\\]/g, '');
+        if (safeSearch) {
+          query = query.or(
+            `title.ilike.%${safeSearch}%,artist.ilike.%${safeSearch}%`
+          );
+        }
       }
 
       const { data, error } = await query;
@@ -104,7 +107,10 @@ export function SoundsScreen({ navigation }: any = {}) {
   };
 
   useEffect(() => {
-    fetchSounds();
+    const timer = setTimeout(() => {
+      void fetchSounds();
+    }, 250);
+    return () => clearTimeout(timer);
   }, [activeGenre, activeTerritory, searchQuery]);
 
   useEffect(() => {

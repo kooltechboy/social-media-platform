@@ -37,7 +37,7 @@ Executed comprehensive end-to-end modernization across 6 core social network pil
 ### 3. Verification & Compliance
 - **Monorepo Typecheck:** 31/31 packages passed with 0 errors (`turbo run typecheck`).
 - **Zero-Mock Audit:** Passed with zero violations (`node scripts/audit-zero-mock.js`).
-- **Prohibited Terms CI Gate:** Passed with zero SpotPay violations (`node scripts/ci/check-prohibited-references.js`).
+- **Prohibited Terms CI Gate:** Passed with zero prohibited legacy payment-provider references (`node scripts/ci/check-prohibited-references.js`).
 - **Git Branch State:** Merged into `main` and pushed cleanly to GitHub `origin/main`.
 
 

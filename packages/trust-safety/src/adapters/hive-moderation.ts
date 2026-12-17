@@ -68,12 +68,17 @@ export class HiveModerationAdapter implements VisualSafetyAdapter {
       for (const c of classes) {
         const cls = String(c.class || '').toLowerCase();
         const score = Number(c.score || 0);
+        // Ignore Hive negative classes (e.g. no_gore, no_violence, no_self_harm, no_nudity)
+        if (cls.startsWith('no_')) {
+          continue;
+        }
         if (cls.includes('child') || cls.includes('csam') || cls.includes('minor_sexual')) {
           csamScore = Math.max(csamScore, score);
         }
         if (
           cls.includes('yes_sexual_activity') ||
           cls.includes('yes_nudity') ||
+          cls.includes('general_nsfw') ||
           cls.includes('gore') ||
           cls.includes('self_harm') ||
           cls.includes('violence')

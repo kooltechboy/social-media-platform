@@ -38,7 +38,13 @@ Text: "${text}"`;
 
     try {
       const response = await this.callOpenRouter(prompt);
-      const parsed = JSON.parse(response);
+      const cleaned = response
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
       const score = typeof parsed.score === 'number' ? parsed.score : Number(parsed.score);
       if (!Number.isFinite(score)) {
         return { score: 0, flagReason: 'safety_service_unavailable', degraded: true };
@@ -53,27 +59,38 @@ Text: "${text}"`;
     return this.callOpenRouter(prompt);
   }
 
-  private async callOpenRouter(prompt: string): Promise<string> {
+  private async callOpenRouter(prompt: string, timeoutMs = 15_000): Promise<string> {
     if (!this.apiKey) {
       throw new Error('CARIBAI_NOT_CONFIGURED');
     }
 
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${this.apiKey}`,
-        "HTTP-Referer": "https://tukubi.com",
-        "X-Title": "TUKUBI",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: this.defaultModel,
-        messages: [{ role: "user", content: prompt }]
-      })
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${this.apiKey}`,
+          "HTTP-Referer": "https://tukubi.com",
+          "X-Title": "TUKUBI",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: this.defaultModel,
+          messages: [{ role: "user", content: prompt }]
+        }),
+        signal: controller.signal,
+      });
 
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || "";
+      if (!res.ok) {
+        throw new Error(`CARIBAI_HTTP_${res.status}`);
+      }
+
+      const data = await res.json();
+      return data.choices?.[0]?.message?.content || "";
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -107,7 +124,7 @@ const LOCALE_MARKERS: Record<CaribAILocale, RegExp> = {
   fr: /\b(en français)\b/i,
   ht: /\b(an kreyòl)\b/i,
   nl: /\b(in het nederlands)\b/i,
-  pap: /\b na papiamento\b/i,
+  pap: /\b(na papiamento)\b/i,
 };
 
 export class AskCaribbeanPlanner {

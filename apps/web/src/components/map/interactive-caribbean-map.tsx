@@ -138,54 +138,14 @@ export default function InteractiveCaribbeanMap() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const [geoStats, setGeoStats] = useState<{
-    creators: number;
-    businesses: number;
-    communities: number;
-    live: number;
-    loading: boolean;
-  }>({ creators: 0, businesses: 0, communities: 0, live: 0, loading: true });
-
-  // Query real dynamic counts for selected territory from Supabase
+  // Sync fullscreen state when user exits fullscreen via Escape key
   useEffect(() => {
-    let isMounted = true;
-    const supabase = createBrowserClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-    );
-
-    async function loadTerritoryStats() {
-      setGeoStats((prev) => ({ ...prev, loading: true }));
-      try {
-        const iso = selectedEntity.iso;
-        const [creatorsRes, businessesRes, communitiesRes, liveRes] = await Promise.all([
-          supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('origin_country_iso', iso),
-          supabase.from('businesses').select('id', { count: 'exact', head: true }).eq('country_iso', iso),
-          supabase.from('communities').select('id', { count: 'exact', head: true }).eq('country_iso', iso),
-          supabase.from('livestreams').select('id', { count: 'exact', head: true }).eq('state', 'live'),
-        ]);
-
-        if (isMounted) {
-          setGeoStats({
-            creators: creatorsRes.count ?? 0,
-            businesses: businessesRes.count ?? 0,
-            communities: communitiesRes.count ?? 0,
-            live: liveRes.count ?? 0,
-            loading: false,
-          });
-        }
-      } catch {
-        if (isMounted) {
-          setGeoStats({ creators: 0, businesses: 0, communities: 0, live: 0, loading: false });
-        }
-      }
-    }
-
-    void loadTerritoryStats();
-    return () => {
-      isMounted = false;
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
-  }, [selectedEntity.iso]);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
 
   // Filtered entities based on region, classification, and search query
   const filteredEntities = useMemo(() => {

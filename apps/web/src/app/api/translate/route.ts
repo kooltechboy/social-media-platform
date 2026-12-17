@@ -10,15 +10,33 @@ import { createSupabaseServerClient, createServiceSupabaseClient, getCurrentUser
 
 export const dynamic = 'force-dynamic';
 
+const MAX_TRANSLATE_CHARS = 5_000;
+
 export async function POST(request: NextRequest) {
+  let body: any;
   try {
-    const body = await request.json();
-    const { text, targetLang, postId, commentId } = body;
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'Invalid JSON request body.' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const { text, targetLang, postId } = body || {};
 
     if (!text || typeof text !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Text content is required for translation.' },
         { status: 400 }
+      );
+    }
+
+    if (text.length > MAX_TRANSLATE_CHARS) {
+      return NextResponse.json(
+        { success: false, error: `Text exceeds maximum length of ${MAX_TRANSLATE_CHARS} characters.` },
+        { status: 413 }
       );
     }
 
@@ -91,14 +109,11 @@ export async function POST(request: NextRequest) {
       targetLang: safeTarget,
     });
 
-    // 3. Asynchronously persist to database cache if new translation was made
-    // Uses service role client because RLS only permits service_role to write
-    // to content_translations_cache (migration 00043 security hardening).
+    // 3. Persist to database cache if new translation was made (awaited safely so serverless doesn't drop it)
     if (!result.cached && result.provider !== 'identity' && result.provider !== 'noop') {
-      (async () => {
-        try {
-          const serviceClient = await createServiceSupabaseClient();
-          if (!serviceClient) return;
+      try {
+        const serviceClient = await createServiceSupabaseClient();
+        if (serviceClient) {
           await serviceClient
             .from('content_translations_cache')
             .upsert(
@@ -113,10 +128,10 @@ export async function POST(request: NextRequest) {
               },
               { onConflict: 'content_hash,source_language,target_language' }
             );
-        } catch (err: unknown) {
-          console.warn('Failed to persist translation cache to Supabase:', err);
         }
-      })();
+      } catch (err: unknown) {
+        console.warn('Failed to persist translation cache to Supabase:', err);
+      }
     }
 
     // If no translation could be generated across all providers

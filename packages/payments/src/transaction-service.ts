@@ -210,11 +210,13 @@ export class TransactionLedgerService {
             .insert(split.entries);
 
           if (ledgerError && ledgerError.code !== '23505') {
-            console.error('[TransactionLedgerService] Warning: ledger entry insert failed:', ledgerError);
+            console.error('[TransactionLedgerService] Ledger entry insert failed:', ledgerError);
+            throw new Error(`Ledger entry insert failed: ${ledgerError.message || 'unknown error'}`);
           }
         }
       } catch (ledgerErr) {
-        console.error('[TransactionLedgerService] Ledger posting skipped or failed:', ledgerErr);
+        console.error('[TransactionLedgerService] Ledger posting failed:', ledgerErr);
+        throw ledgerErr;
       }
     } else if (payerId && !recipientId && tx.gross_amount_minor > 0) {
       // Platform-direct transaction (AD_PAYMENT, TUKUBI_SUBSCRIPTION, BOOST_PAYMENT)
@@ -251,11 +253,13 @@ export class TransactionLedgerService {
             .insert([pair.debitEntry, pair.creditEntry]);
 
           if (ledgerError && ledgerError.code !== '23505') {
-            console.error('[TransactionLedgerService] Warning: platform ledger entry insert failed:', ledgerError);
+            console.error('[TransactionLedgerService] Platform ledger entry insert failed:', ledgerError);
+            throw new Error(`Platform ledger entry insert failed: ${ledgerError.message || 'unknown error'}`);
           }
         }
       } catch (ledgerErr) {
-        console.error('[TransactionLedgerService] Platform ledger posting skipped or failed:', ledgerErr);
+        console.error('[TransactionLedgerService] Platform ledger posting failed:', ledgerErr);
+        throw ledgerErr;
       }
     }
 
@@ -286,7 +290,31 @@ export class TransactionLedgerService {
           }
         );
 
-        await supabase.from('commission_snapshots').insert(snapshotPayload);
+        await supabase.from('commission_snapshots').insert({
+          transaction_id: snapshotPayload.transactionId,
+          order_id: snapshotPayload.orderId ?? null,
+          payment_intent_id: snapshotPayload.paymentIntentId ?? null,
+          payer_id: snapshotPayload.payerId,
+          seller_id: snapshotPayload.sellerId,
+          account_category: snapshotPayload.accountCategory,
+          seller_tier: snapshotPayload.sellerTier,
+          product_type: snapshotPayload.productType,
+          gross_amount_minor: snapshotPayload.grossAmountMinor,
+          currency: snapshotPayload.currency,
+          commission_rule_id: snapshotPayload.commissionRuleId ?? null,
+          commission_rule_version: snapshotPayload.commissionRuleVersion,
+          commission_rate_bps: snapshotPayload.commissionRateBps,
+          commission_amount_minor: snapshotPayload.commissionAmountMinor,
+          fixed_platform_fee_minor: snapshotPayload.fixedPlatformFeeMinor,
+          payment_processing_fee_minor: snapshotPayload.paymentProcessingFeeMinor,
+          tax_amount_minor: snapshotPayload.taxAmountMinor,
+          seller_net_minor: snapshotPayload.sellerNetMinor,
+          tukubi_revenue_minor: snapshotPayload.tukubiRevenueMinor,
+          refunded_amount_minor: snapshotPayload.refundedAmountMinor,
+          commission_refunded_minor: snapshotPayload.commissionRefundedMinor,
+          is_settled: snapshotPayload.isSettled,
+          metadata: snapshotPayload.metadata ?? {},
+        });
       } catch (snapErr) {
         console.warn('[TransactionLedgerService] Commission snapshot warning:', snapErr);
       }
@@ -350,19 +378,32 @@ export class TransactionLedgerService {
       throw new Error('Refund amount must be a positive integer in minor units');
     }
 
-    if (refundGrossMinor > origTx.gross_amount_minor) {
-      throw new Error('Refund amount cannot exceed original gross transaction amount');
+    // Enforce cumulative refund cap across prior partial refunds
+    const { data: priorRefunds } = await supabase
+      .from('payment_transactions')
+      .select('gross_amount_minor')
+      .eq('transaction_type', 'REFUND')
+      .eq('status', 'COMPLETED')
+      .eq('metadata->>originalTransactionId', origTx.id);
+
+    const previouslyRefundedMinor = Array.isArray(priorRefunds)
+      ? priorRefunds.reduce((sum: number, row: { gross_amount_minor?: number }) => sum + (Number(row.gross_amount_minor) || 0), 0)
+      : 0;
+
+    if (previouslyRefundedMinor + refundGrossMinor > origTx.gross_amount_minor) {
+      throw new Error('Cumulative refund amount cannot exceed original gross transaction amount');
     }
 
     const key = idempotencyKey || `refund_${origTx.id}_${Date.now()}`;
     const factor = refundGrossMinor / origTx.gross_amount_minor;
     const feeReversal = Math.round(origTx.platform_fee_minor * factor);
     const procReversal = Math.round(origTx.processing_fee_minor * factor);
-    const netReversal = refundGrossMinor - feeReversal - procReversal;
+    const netReversal = Math.max(0, refundGrossMinor - feeReversal - procReversal);
     const now = new Date().toISOString();
 
-    // 1. Insert REFUND transaction
-    const { data: refundTx, error: refundErr } = await supabase
+    // 1. Insert REFUND transaction (idempotent on 23505)
+    let refundTx: any = null;
+    const { data: insertedRefundTx, error: refundErr } = await supabase
       .from('payment_transactions')
       .insert({
         idempotency_key: key,
@@ -380,7 +421,7 @@ export class TransactionLedgerService {
         platform_fee_minor: feeReversal,
         processing_fee_minor: procReversal,
         tax_minor: 0,
-        net_amount_minor: Math.max(0, netReversal),
+        net_amount_minor: netReversal,
         currency: origTx.currency,
         settled_at: now,
         metadata: {
@@ -392,11 +433,63 @@ export class TransactionLedgerService {
       .single();
 
     if (refundErr) {
+      if (refundErr.code === '23505') {
+        const { data: existingRefund } = await supabase
+          .from('payment_transactions')
+          .select('*')
+          .eq('idempotency_key', key)
+          .single();
+        if (existingRefund) {
+          return this.mapRow(existingRefund);
+        }
+      }
       throw new Error(`Refund record creation failed: ${refundErr.message}`);
     }
+    refundTx = insertedRefundTx;
 
-    // 2. Mark original transaction status
-    const isFullRefund = refundGrossMinor === origTx.gross_amount_minor;
+    // 2. Post balanced compensating double-entry ledger entries (Rule 3)
+    const origPayerId = origTx.payer_id;
+    const origRecipientId = origTx.recipient_id || origTx.creator_id || origTx.merchant_id;
+    if (origPayerId && origRecipientId && netReversal > 0 && typeof supabase.rpc === 'function') {
+      const [escrowAccRes, sellerAccRes] = await Promise.all([
+        supabase.rpc('ensure_ledger_account', {
+          p_owner_id: origPayerId,
+          p_account_type: origTx.provider === 'paypal' ? 'paypal_escrow' : 'Payments_wallet',
+          p_currency: origTx.currency,
+        }),
+        supabase.rpc('ensure_ledger_account', {
+          p_owner_id: origRecipientId,
+          p_account_type: origTx.creator_id ? 'creator_pending' : 'seller_pending',
+          p_currency: origTx.currency,
+        }),
+      ]);
+
+      const escrowAccId = escrowAccRes?.data;
+      const sellerAccId = sellerAccRes?.data;
+
+      if (escrowAccId && sellerAccId) {
+        const reversalPair = this.ledger.createDoubleEntryPayload({
+          transactionId: refundTx.id,
+          sourceAccountId: sellerAccId,
+          destinationAccountId: escrowAccId,
+          amount: netReversal,
+          currency: origTx.currency,
+          idempotencyKey: `${key}_seller_reversal`,
+          description: `Refund reversal for ${origTx.transaction_type} [${origTx.id}]`,
+        });
+
+        const { error: revLedgerErr } = await supabase
+          .from('ledger_entries')
+          .insert([reversalPair.debitEntry, reversalPair.creditEntry]);
+
+        if (revLedgerErr && revLedgerErr.code !== '23505') {
+          throw new Error(`Refund compensating ledger insert failed: ${revLedgerErr.message}`);
+        }
+      }
+    }
+
+    // 3. Mark original transaction status
+    const isFullRefund = previouslyRefundedMinor + refundGrossMinor >= origTx.gross_amount_minor;
     await supabase
       .from('payment_transactions')
       .update({

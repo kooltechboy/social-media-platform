@@ -609,7 +609,7 @@ export default function UniversalComposer({
     clearComposerDraft();
     setRecoverableDraft(null);
     setIsExpanded(false);
-  }, [mediaList, userId]);
+  }, [mediaList, userId, onRemoveQuotedPost]);
 
   const handleDiscardDraft = resetComposer;
 
@@ -629,6 +629,9 @@ export default function UniversalComposer({
     }
   };
 
+  const resolvedLinkPreviewsRef = useRef(resolvedLinkPreviews);
+  resolvedLinkPreviewsRef.current = resolvedLinkPreviews;
+
   // Live URL detection and automatic content resolution with cancellation support
   useEffect(() => {
     if (!content || !content.trim()) {
@@ -642,10 +645,11 @@ export default function UniversalComposer({
     const detected = detectUrls(content);
     if (!detected.hasUrls) return;
 
+    const currentResolved = resolvedLinkPreviewsRef.current;
     const urlsToResolve = detected.urls.filter(
       (u) =>
         !dismissedUrls.has(u) &&
-        !resolvedLinkPreviews.some((p) => p.url === u || p.normalizedUrl === u)
+        !currentResolved.some((p) => p.url === u || p.normalizedUrl === u)
     );
 
     if (urlsToResolve.length === 0) return;
@@ -695,7 +699,7 @@ export default function UniversalComposer({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [content, dismissedUrls, resolvedLinkPreviews]);
+  }, [content, dismissedUrls]);
 
   const handleRemoveLinkPreview = (index: number) => {
     clearErrorState();
@@ -712,9 +716,11 @@ export default function UniversalComposer({
     clearErrorState();
     if (!files || files.length === 0) return;
     const fileArray = Array.from(files);
+    let currentCount = mediaList.length;
 
     for (const file of fileArray) {
-      if (mediaList.length >= 10) break;
+      if (currentCount >= 10) break;
+      currentCount++;
       const isVideo = file.type.startsWith('video/') || preferredType === 'video';
 
       if (isVideo) {

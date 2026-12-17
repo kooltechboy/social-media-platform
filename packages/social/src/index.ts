@@ -49,7 +49,7 @@ export function buildFeedQuery(input: FeedQueryInput): FeedQuery {
     return `$${params.length}`;
   };
 
-  where.push(`visibility = 'public' OR author_id = ${param(input.viewerId)} OR created_by_user_id = ${param(input.viewerId)}`);
+  where.push(`(visibility = 'public' OR author_id = ${param(input.viewerId)} OR created_by_user_id = ${param(input.viewerId)})`);
 
   switch (input.mode) {
     case 'following':

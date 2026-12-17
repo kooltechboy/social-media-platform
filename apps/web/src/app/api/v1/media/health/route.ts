@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createServiceSupabaseClient } from '../../../../../lib/supabase/server';
+import { createServiceSupabaseClient, getStaffUser } from '../../../../../lib/supabase/server';
 import { verifyMediaUrlAccessible } from '@caribbean/media';
 import { CARIBBEAN_SOUNDS } from '../../../../../lib/constants/caribbean-sounds';
 
@@ -19,6 +19,10 @@ interface MediaHealthItem {
 }
 
 export async function GET() {
+  const staff = await getStaffUser('admin');
+  if (!staff) {
+    return NextResponse.json({ error: 'Forbidden: admin access required' }, { status: 403 });
+  }
   const startTime = Date.now();
   const supabase = await createServiceSupabaseClient();
   const itemsToVerify: Array<{

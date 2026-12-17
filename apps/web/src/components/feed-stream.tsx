@@ -441,6 +441,8 @@ export default function FeedStream({
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
 
+    let cancelled = false;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
     let filterStr = '';
     let shouldSubscribe = true;
     
@@ -448,6 +450,7 @@ export default function FeedStream({
     (async () => {
       if (currentUserId && (mode === 'following' || mode === 'for_you')) {
         const { data: follows } = await supabase.from('follows').select('following_id').eq('follower_id', currentUserId);
+        if (cancelled) return;
         const followedIds = follows?.map((f: any) => f.following_id) || [];
         if (followedIds.length > 0) {
            filterStr = `author_id=in.(${followedIds.join(',')})`;
@@ -457,7 +460,7 @@ export default function FeedStream({
         }
       }
 
-      if (!shouldSubscribe) return;
+      if (cancelled || !shouldSubscribe) return;
 
       let channelOpts: any = { event: 'INSERT', schema: 'public', table: 'posts' };
       if (filterStr) {
@@ -467,7 +470,7 @@ export default function FeedStream({
       let lastInjectTime = 0;
 
       const channel = supabase
-        .channel('feed_realtime_posts')
+        .channel(`feed_realtime_posts_${mode}_${Date.now()}`)
         .on(
           'postgres_changes',
           channelOpts,
@@ -574,11 +577,22 @@ export default function FeedStream({
         }
       )
       .subscribe();
+      if (cancelled) {
+        supabase.removeChannel(channel);
+      } else {
+        activeChannel = channel;
+      }
     })();
 
     return () => {
-      const ch = supabase.getChannels().find((c) => c.topic.includes('feed_realtime_posts'));
-      if (ch) supabase.removeChannel(ch);
+      cancelled = true;
+      if (activeChannel) {
+        supabase.removeChannel(activeChannel);
+        activeChannel = null;
+      } else {
+        const ch = supabase.getChannels().find((c) => c.topic.includes('feed_realtime_posts'));
+        if (ch) supabase.removeChannel(ch);
+      }
     };
   }, [currentUserId, mode]);
 

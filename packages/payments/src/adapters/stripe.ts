@@ -119,8 +119,14 @@ export class StripeAdapter implements PSPAdapter {
         }
       );
 
+      const isValidStatus =
+        paymentIntent.status === 'succeeded' ||
+        paymentIntent.status === 'requires_action' ||
+        paymentIntent.status === 'requires_payment_method' ||
+        paymentIntent.status === 'requires_confirmation';
+
       return {
-        success: paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action',
+        success: isValidStatus,
         providerTransactionId: paymentIntent.id,
         providerName: this.providerName,
         status: paymentIntent.status === 'succeeded' ? 'succeeded' : 'pending',
@@ -258,8 +264,14 @@ export class StripeAdapter implements PSPAdapter {
         }
       );
 
+      const isValidStatus =
+        paymentIntent.status === 'succeeded' ||
+        paymentIntent.status === 'requires_action' ||
+        paymentIntent.status === 'requires_payment_method' ||
+        paymentIntent.status === 'requires_confirmation';
+
       return {
-        success: paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action',
+        success: isValidStatus,
         providerTransactionId: paymentIntent.id,
         providerName: this.providerName,
         status: paymentIntent.status === 'succeeded' ? 'succeeded' : 'pending',

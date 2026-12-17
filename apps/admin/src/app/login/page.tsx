@@ -25,7 +25,7 @@ export default function AdminLoginPage() {
             Admin authentication is cryptographically gated. Sign in through the master Tukubi gateway, then return here.
           </p>
           <a
-            href={process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000/login'}
+            href={`${(process.env.NEXT_PUBLIC_WEB_URL || 'https://tukubi.com').replace(/\/+$/, '')}/login`}
             className="block w-full text-center bg-gradient-to-r from-brand-caribbeanSea to-brand-sunriseCoral hover:opacity-95 text-slate-950 font-black px-5 py-3 rounded-xl text-sm transition-all shadow-lg shadow-brand-caribbeanSea/20"
           >
             Sign In via Master Gateway

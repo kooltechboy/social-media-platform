@@ -31,12 +31,23 @@ export interface UniversalContentCardProps {
   className?: string;
 }
 
+const NON_AUTHOR_LABELS = new Set(['share', 'sharer', 'photo', 'photo.php', 'permalink.php', 'p', 'v', 'r']);
+
 export default function UniversalContentCard({
   metadata,
   compact = false,
   onRemove,
   className = '',
 }: UniversalContentCardProps) {
+  const rawThumbnailUrl = metadata?.thumbnailUrl;
+  const thumbnailUrl = rawThumbnailUrl ? decodeHtmlEntities(rawThumbnailUrl).trim() : undefined;
+
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
+
+  useEffect(() => {
+    setHeroImageFailed(false);
+  }, [thumbnailUrl]);
+
   if (!metadata) return null;
 
   const {
@@ -46,7 +57,6 @@ export default function UniversalContentCard({
     contentType,
     title: rawTitle,
     description: rawDescription,
-    thumbnailUrl: rawThumbnailUrl,
     authorName: rawAuthorName,
     durationFormatted,
     siteName,
@@ -61,18 +71,10 @@ export default function UniversalContentCard({
   // Defense-in-depth: decode any HTML entities stored in previously cached/saved posts
   const title = decodeHtmlEntities(rawTitle);
   const description = rawDescription ? decodeHtmlEntities(rawDescription) : undefined;
-  const thumbnailUrl = rawThumbnailUrl ? decodeHtmlEntities(rawThumbnailUrl).trim() : undefined;
-  const NON_AUTHOR_LABELS = new Set(['share', 'sharer', 'photo', 'photo.php', 'permalink.php', 'p', 'v', 'r']);
   const authorName =
     rawAuthorName && !NON_AUTHOR_LABELS.has(rawAuthorName.trim().toLowerCase())
       ? decodeHtmlEntities(rawAuthorName)
       : undefined;
-
-  const [heroImageFailed, setHeroImageFailed] = useState(false);
-
-  useEffect(() => {
-    setHeroImageFailed(false);
-  }, [thumbnailUrl]);
 
   const displayHost = (() => {
     try {

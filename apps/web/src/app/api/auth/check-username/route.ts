@@ -38,11 +38,20 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ available: true });
     }
 
-    const { data: existingUser } = await supabase
+    const escapedUsername = cleanUsername.replace(/[\\%_]/g, (m) => `\\${m}`);
+    const { data: existingUser, error: lookupError } = await supabase
       .from('profiles')
       .select('id, username')
-      .ilike('username', cleanUsername)
+      .ilike('username', escapedUsername)
+      .limit(1)
       .maybeSingle();
+
+    if (lookupError) {
+      return NextResponse.json(
+        { error: 'Service temporarily unavailable. Please try again.' },
+        { status: 503 }
+      );
+    }
 
     if (existingUser) {
       return NextResponse.json({

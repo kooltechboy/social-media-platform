@@ -11,8 +11,10 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const q = searchParams.get('q')?.trim();
   const country = searchParams.get('country')?.trim();
-  const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '20', 10), 1), 50);
-  const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10), 0);
+  const rawLimit = Number.parseInt(searchParams.get('limit') || '20', 10);
+  const rawOffset = Number.parseInt(searchParams.get('offset') || '0', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 20;
+  const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0;
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) {

@@ -16,8 +16,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { token, intentId } = await request.json(); // token is the PayPal order ID
-    if (!token || !intentId) {
+    let parsedBody: any;
+    try {
+      parsedBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+    }
+    const { token, intentId } = parsedBody || {}; // token is the PayPal order ID
+    if (!token || !intentId || typeof token !== 'string' || typeof intentId !== 'string') {
       return NextResponse.json({ error: 'Missing token or intentId' }, { status: 400 });
     }
 

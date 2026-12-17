@@ -22,8 +22,14 @@ import { SoundsScreen } from './src/screens/SoundsScreen';
 import { LiveScreen } from './src/screens/LiveScreen';
 import { PodcastsScreen } from './src/screens/PodcastsScreen';
 import { FriendsScreen } from './src/screens/FriendsScreen';
-import { FeedsScreen } from './src/screens/FeedsScreen';
 import { supabase, isSupabaseConfigured } from './src/lib/supabase';
+
+const FeedsRedirectScreen = ({ navigation }: any) => {
+  useEffect(() => {
+    navigation?.navigate?.('Home');
+  }, [navigation]);
+  return null;
+};
 
 export const navigationRef = createNavigationContainerRef<any>();
 
@@ -327,15 +333,9 @@ export default function App() {
           {/* Feeds → redirects to Home (backwards-compat for old deep links / bookmarks referencing FeedsScreen) */}
           <Screen
             name="Feeds"
+            component={FeedsRedirectScreen}
             options={{ tabBarButton: () => null }}
-          >
-            {(props: any) => {
-              React.useEffect(() => {
-                props.navigation.replace('Home');
-              }, []);
-              return null;
-            }}
-          </Screen>
+          />
         </Navigator>
       </Navigation>
 

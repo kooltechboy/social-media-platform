@@ -133,9 +133,6 @@ function ReelCard({
     if (isActive) {
       if (videoRef.current) {
         videoRef.current.currentTime = 0;
-        if (!isMuted) {
-          AudioManager.getInstance().claimAudio(reel.id, 'reel');
-        }
         const playPromise = videoRef.current.play();
         if (playPromise !== undefined) {
           playPromise
@@ -148,6 +145,15 @@ function ReelCard({
         videoRef.current.pause();
         setIsPlaying(false);
       }
+      AudioManager.getInstance().releaseAudio(reel.id);
+    }
+  }, [isActive, reel.id]);
+
+  // Claim or release audio without resetting video playback position when toggling mute
+  useEffect(() => {
+    if (isActive && !isMuted) {
+      AudioManager.getInstance().claimAudio(reel.id, 'reel');
+    } else if (isActive && isMuted) {
       AudioManager.getInstance().releaseAudio(reel.id);
     }
   }, [isActive, isMuted, reel.id]);
@@ -462,7 +468,11 @@ export default function ReelsFeedViewer({ initialReels, user }: ReelsFeedViewerP
         tab: currentTab,
       });
       if (res.reels && res.reels.length > 0) {
-        setReels((prev) => [...prev, ...res.reels]);
+        setReels((prev) => {
+          const existingIds = new Set(prev.map((r) => r.id));
+          const uniqueIncoming = res.reels.filter((r) => !existingIds.has(r.id));
+          return uniqueIncoming.length > 0 ? [...prev, ...uniqueIncoming] : prev;
+        });
         setCursor(res.nextCursor);
         setHasMore(Boolean(res.nextCursor));
       } else {
@@ -475,6 +485,11 @@ export default function ReelsFeedViewer({ initialReels, user }: ReelsFeedViewerP
     }
   }, [isLoadingMore, hasMore, reels, cursor, currentTab]);
 
+  const loadMoreReelsRef = useRef(loadMoreReels);
+  loadMoreReelsRef.current = loadMoreReels;
+  const reelsRef = useRef(reels);
+  reelsRef.current = reels;
+
   useEffect(() => {
     const options = { root: null, rootMargin: '0px', threshold: 0.6 };
     const observer = new IntersectionObserver((entries) => {
@@ -484,9 +499,10 @@ export default function ReelsFeedViewer({ initialReels, user }: ReelsFeedViewerP
           if (id) {
             setActiveReelId(id);
             void recordReelViewAction(id, 3);
-            const index = reels.findIndex((r) => r.id === id);
-            if (index >= reels.length - 2) {
-              void loadMoreReels();
+            const currentReels = reelsRef.current;
+            const index = currentReels.findIndex((r) => r.id === id);
+            if (index >= currentReels.length - 2) {
+              void loadMoreReelsRef.current();
             }
           }
         }
@@ -495,7 +511,7 @@ export default function ReelsFeedViewer({ initialReels, user }: ReelsFeedViewerP
     const elements = document.querySelectorAll('.reel-container');
     elements.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [reels, loadMoreReels]);
+  }, [reels.length]);
 
   const toggleMute = useCallback(() => setIsMuted(prev => !prev), []);
 

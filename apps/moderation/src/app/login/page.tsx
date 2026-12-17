@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useMemo, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { createBrowserClient } from '@supabase/ssr';
@@ -15,7 +15,10 @@ export default function LoginPage() {
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
-  const supabase = url && anonKey ? createBrowserClient(url, anonKey) : null;
+  const supabase = useMemo(
+    () => (url && anonKey ? createBrowserClient(url, anonKey) : null),
+    [url, anonKey]
+  );
 
   const handleSubmit = useCallback(
     async (e: FormEvent<HTMLFormElement>) => {

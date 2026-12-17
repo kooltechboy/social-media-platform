@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createSupabaseBrowserClient } from '../../lib/supabase/browser';
@@ -203,6 +203,9 @@ export default function MessagesCenterClient({
   }, [friendsWithPresence]);
 
   // Realtime search for people from `profiles`
+  const onlineUserIdsRef = useRef(onlineUserIds);
+  onlineUserIdsRef.current = onlineUserIds;
+
   useEffect(() => {
     const query = search.trim();
     if (!query) {
@@ -211,13 +214,22 @@ export default function MessagesCenterClient({
       return;
     }
 
+    let cancelled = false;
     setIsSearchingPeople(true);
     const timer = setTimeout(async () => {
       try {
         const supabase = createSupabaseBrowserClient();
-        if (!supabase) return;
+        if (!supabase || cancelled) return;
 
-        const clean = query.replace(/^@/, '');
+        // Strip PostgREST filter metacharacters to prevent .or() syntax errors / filter injection
+        const clean = query.replace(/^@/, '').replace(/[,()%*\\]/g, '').trim();
+        if (!clean) {
+          if (!cancelled) {
+            setSearchedPeople([]);
+            setIsSearchingPeople(false);
+          }
+          return;
+        }
         const { data, error } = await supabase
           .from('profiles')
           .select('id, display_name, username, avatar_url, is_verified, is_official, bio')
@@ -225,7 +237,8 @@ export default function MessagesCenterClient({
           .neq('id', currentUserId)
           .limit(8);
 
-        if (!error && data) {
+        if (!cancelled && !error && data) {
+          const onlineSet = onlineUserIdsRef.current;
           setSearchedPeople(
             data.map((p) => ({
               id: p.id,
@@ -234,7 +247,7 @@ export default function MessagesCenterClient({
               avatarUrl: p.avatar_url,
               isVerified: !!p.is_verified,
               isOfficial: !!p.is_official,
-              isOnline: onlineUserIds.has(p.id),
+              isOnline: onlineSet.has(p.id),
               bio: p.bio,
             }))
           );
@@ -242,12 +255,17 @@ export default function MessagesCenterClient({
       } catch (err) {
         console.error('[MessagesCenterClient] People search error:', err);
       } finally {
-        setIsSearchingPeople(false);
+        if (!cancelled) {
+          setIsSearchingPeople(false);
+        }
       }
     }, 250);
 
-    return () => clearTimeout(timer);
-  }, [search, currentUserId, onlineUserIds]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, currentUserId]);
 
   // Realtime subscriptions for conversation members, requests, and notifications
   useEffect(() => {
@@ -308,10 +326,11 @@ export default function MessagesCenterClient({
           const convId = newNotif.payload?.conversation_id || newNotif.entity_id;
           if (!convId) return;
 
+          let needsRefresh = false;
           setLocalConversations((prev) => {
             const exists = prev.find((c) => c.id === convId);
             if (!exists) {
-              router.refresh();
+              needsRefresh = true;
               return prev;
             }
             return prev
@@ -331,6 +350,9 @@ export default function MessagesCenterClient({
                 return timeB - timeA;
               });
           });
+          if (needsRefresh) {
+            router.refresh();
+          }
         }
       )
       .subscribe();

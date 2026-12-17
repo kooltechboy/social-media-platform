@@ -285,8 +285,13 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await request.json();
-    const { subscriptionId, reason = 'User requested cancellation' } = body;
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+    }
+    const { subscriptionId, reason = 'User requested cancellation' } = body || {};
 
     if (!subscriptionId) {
       return NextResponse.json({ error: 'Missing subscriptionId' }, { status: 400 });
@@ -310,7 +315,21 @@ export async function DELETE(request: NextRequest) {
         const registry = new ProviderRegistry();
         const adapter = registry.get(commSub.payment_provider || 'paypal') as any;
         if (adapter?.cancelSubscription) {
-          await adapter.cancelSubscription(commSub.provider_subscription_id, reason).catch(() => ({}));
+          const cancelRes = await adapter
+            .cancelSubscription(commSub.provider_subscription_id, reason)
+            .catch((err: unknown) => ({
+              success: false,
+              errorMessage: err instanceof Error ? err.message : 'Provider cancellation failed',
+            }));
+          const alreadyCanceled =
+            typeof cancelRes?.errorMessage === 'string' &&
+            /already\s+cancel/i.test(cancelRes.errorMessage);
+          if (cancelRes && cancelRes.success === false && !alreadyCanceled) {
+            return NextResponse.json(
+              { error: cancelRes.errorMessage || 'Failed to cancel subscription with payment provider' },
+              { status: 502 }
+            );
+          }
         }
       }
 
@@ -359,7 +378,21 @@ export async function DELETE(request: NextRequest) {
         const registry = new ProviderRegistry();
         const adapter = registry.get('paypal') as any;
         if (adapter?.cancelSubscription) {
-          await adapter.cancelSubscription(creatorSub.paypal_subscription_id, reason).catch(() => ({}));
+          const cancelRes = await adapter
+            .cancelSubscription(creatorSub.paypal_subscription_id, reason)
+            .catch((err: unknown) => ({
+              success: false,
+              errorMessage: err instanceof Error ? err.message : 'Provider cancellation failed',
+            }));
+          const alreadyCanceled =
+            typeof cancelRes?.errorMessage === 'string' &&
+            /already\s+cancel/i.test(cancelRes.errorMessage);
+          if (cancelRes && cancelRes.success === false && !alreadyCanceled) {
+            return NextResponse.json(
+              { error: cancelRes.errorMessage || 'Failed to cancel creator membership with PayPal' },
+              { status: 502 }
+            );
+          }
         }
       }
 

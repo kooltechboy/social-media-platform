@@ -33,7 +33,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (secretHeader !== expectedSecret) {
+  if (
+    !secretHeader ||
+    Buffer.byteLength(secretHeader) !== Buffer.byteLength(expectedSecret) ||
+    !require('node:crypto').timingSafeEqual(Buffer.from(secretHeader), Buffer.from(expectedSecret))
+  ) {
     return NextResponse.json(
       { error: 'Unauthorized: Invalid carrier webhook secret' },
       { status: 401 }
@@ -101,7 +105,14 @@ export async function POST(req: NextRequest) {
     body.notes?.trim() ||
     body.message?.trim() ||
     `Status updated to ${dbStatus} (${milestoneStatus}) by ${carrierCode.toUpperCase()}`;
-  const timestamp = body.timestamp ? new Date(body.timestamp).toISOString() : new Date().toISOString();
+  let timestamp = new Date().toISOString();
+  if (body.timestamp) {
+    const parsedDate = new Date(body.timestamp);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return NextResponse.json({ error: 'Invalid timestamp format' }, { status: 400 });
+    }
+    timestamp = parsedDate.toISOString();
+  }
 
   const supabase = await createServiceSupabaseClient();
   if (!supabase) {

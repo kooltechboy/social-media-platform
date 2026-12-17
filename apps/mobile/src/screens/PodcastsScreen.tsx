@@ -242,7 +242,11 @@ export function PodcastsScreen() {
     const nextRate = rates[nextIdx];
     setPlaybackRate(nextRate);
     if (soundRef.current) {
-      await soundRef.current.setRateAsync(nextRate, true);
+      try {
+        await soundRef.current.setRateAsync(nextRate, true);
+      } catch (err) {
+        console.warn('[PodcastsScreen] Failed to update playback rate:', err);
+      }
     }
   };
 

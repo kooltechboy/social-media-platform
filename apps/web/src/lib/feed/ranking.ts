@@ -341,10 +341,19 @@ export async function buildRankedFeed(
     // 7. Return top 30
     const top30 = ranked.slice(0, 30).map(r => r.item);
     
+    // Use the oldest created_at in the returned page so keyset pagination (lt created_at) never stalls or re-fetches
     let nextCursor: string | undefined = undefined;
     if (top30.length > 0) {
-      const lastItem = top30[top30.length - 1];
-      nextCursor = encodeCursor({ sortKey: lastItem.created_at, id: lastItem.id });
+      let oldestItem = top30[0];
+      let oldestTs = new Date(oldestItem.created_at).getTime();
+      for (let i = 1; i < top30.length; i++) {
+        const ts = new Date(top30[i].created_at).getTime();
+        if (ts < oldestTs) {
+          oldestTs = ts;
+          oldestItem = top30[i];
+        }
+      }
+      nextCursor = encodeCursor({ sortKey: oldestItem.created_at, id: oldestItem.id });
     }
 
     const rankedResult = { data: top30, nextCursor };

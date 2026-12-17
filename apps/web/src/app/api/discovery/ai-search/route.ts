@@ -1,34 +1,29 @@
 import { NextResponse } from 'next/server';
-import { AskCaribbeanPlanner, CaribAIEngine } from '@caribbean/ai';
-import { cookies } from 'next/headers';
+import { CaribAIEngine } from '@caribbean/ai';
 import { askCaribbean } from '../../../../lib/ai/ask-caribbean';
+import { checkRateLimit } from '../../../../lib/rate-limit/sliding-window';
 
-const rateLimits = new Map<string, number>();
+const MAX_AI_SEARCH_QUERY_LEN = 300;
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const q = searchParams.get('q');
+    const rawQ = searchParams.get('q');
+    const q = rawQ ? rawQ.trim().slice(0, MAX_AI_SEARCH_QUERY_LEN) : '';
     
     if (!q) {
       return NextResponse.json({ error: 'Missing query parameter' }, { status: 400 });
     }
 
-    // Per-client rate limiting (IP-aware for unauthenticated callers)
+    // Per-client rate limiting via shared sliding-window limiter (no unbounded Map leak)
     const ip = request.headers.get('cf-connecting-ip') ||
       request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       request.headers.get('x-real-ip') ||
       'unknown-ip';
-    const cookieStore = await cookies();
-    const token = cookieStore.get('sb-tukubi-auth-token')?.value;
-    const clientKey = token ? `user-${token.slice(-16)}` : `ip-${ip}`;
-    const now = Date.now();
-    const lastCall = rateLimits.get(`${clientKey}-search`) || 0;
-    
-    if (now - lastCall < 6000) { // 10 searches per minute -> ~6 seconds between searches
+    const rateResult = await checkRateLimit(`ai-search:${ip}`, 'write');
+    if (!rateResult.success) {
       return NextResponse.json({ error: 'Rate limit exceeded. Please wait a moment.' }, { status: 429 });
     }
-    rateLimits.set(`${clientKey}-search`, now);
 
     const searchResponse = await askCaribbean(q);
     const results = searchResponse.results;

@@ -40,7 +40,17 @@ export async function POST(req: NextRequest) {
         signature_valid: true,
         processing_status: 'received',
       });
-      if (error?.code === '23505') return false;
+      if (error?.code === '23505') {
+        const { data: reclaimed } = await supabase
+          .from('payment_webhooks')
+          .update({ processing_status: 'received', error_message: null })
+          .eq('provider_id', claimedEvent.providerId)
+          .eq('event_id', claimedEvent.id)
+          .eq('processing_status', 'failed')
+          .select('id')
+          .maybeSingle();
+        return Boolean(reclaimed);
+      }
       if (error) throw error;
       return true;
     },
@@ -89,27 +99,23 @@ export async function POST(req: NextRequest) {
             await supabase.from('payment_intents').update({ status: 'succeeded' }).eq('reference_id', orderId);
           }
           if (buyerId && typeof object.amount === 'number' && object.amount > 0) {
-            try {
-              const tx = await ledgerService.recordTransaction(supabase, {
-                idempotencyKey: `stripe_wh_${object.id || eventId}`,
-                transactionType: object.metadata?.creatorId ? 'CREATOR_SUBSCRIPTION' : 'MARKETPLACE_PURCHASE',
-                payerId: buyerId,
-                recipientId: sellerId || null,
-                creatorId: object.metadata?.creatorId || null,
-                merchantId: sellerId || null,
-                orderId: orderId || null,
-                paymentIntentId: paymentIntentId || null,
-                provider: 'stripe',
-                providerTransactionId: object.id || eventId,
-                grossAmountMinor: object.amount,
-                currency: (object.currency || 'USD').toUpperCase(),
-              });
-              await ledgerService.settleTransaction(supabase, tx.id, {
-                providerTransactionId: object.id || eventId,
-              });
-            } catch (ledgerErr) {
-              console.warn('[StripeWebhook] Ledger settlement warning:', ledgerErr);
-            }
+            const tx = await ledgerService.recordTransaction(supabase, {
+              idempotencyKey: `stripe_wh_${object.id || eventId}`,
+              transactionType: object.metadata?.creatorId ? 'CREATOR_SUBSCRIPTION' : 'MARKETPLACE_PURCHASE',
+              payerId: buyerId,
+              recipientId: sellerId || null,
+              creatorId: object.metadata?.creatorId || null,
+              merchantId: sellerId || null,
+              orderId: orderId || null,
+              paymentIntentId: paymentIntentId || null,
+              provider: 'stripe',
+              providerTransactionId: object.id || eventId,
+              grossAmountMinor: object.amount,
+              currency: (object.currency || 'USD').toUpperCase(),
+            });
+            await ledgerService.settleTransaction(supabase, tx.id, {
+              providerTransactionId: object.id || eventId,
+            });
           }
           const { track } = await import('../../../../lib/monitoring/analytics');
           track('payment_completed', { amount: object.amount ?? null }, buyerId);

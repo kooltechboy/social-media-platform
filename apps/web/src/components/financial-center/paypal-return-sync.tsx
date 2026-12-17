@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 
@@ -158,7 +158,15 @@ export default function PaypalReturnSync({
           : null
   );
 
-  function triggerSync(currentAction: PayPalReturnAction) {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const triggerSync = useCallback((currentAction: PayPalReturnAction) => {
     setDismissed(false);
     setSyncState('loading');
     setMessage(
@@ -168,6 +176,7 @@ export default function PaypalReturnSync({
     );
 
     void executePayPalReturnSync(currentAction).then((result) => {
+      if (!mountedRef.current) return;
       if (result.status === 'success') {
         setSyncState('success');
         setMessage(result.message);
@@ -180,7 +189,10 @@ export default function PaypalReturnSync({
         setMessage(result.message);
       }
     });
-  }
+  }, [router]);
+
+  const triggerSyncRef = useRef(triggerSync);
+  triggerSyncRef.current = triggerSync;
 
   useEffect(() => {
     const currentAction = resolvePayPalReturnAction({
@@ -204,7 +216,7 @@ export default function PaypalReturnSync({
     }
     lastTriggeredKeyRef.current = actionKey;
 
-    triggerSync(currentAction);
+    triggerSyncRef.current(currentAction);
   }, [mode, intentId, token, subscriptionId, returnStatus, router]);
 
   if (dismissed) {

@@ -204,7 +204,35 @@ export async function rsvpAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { status: null, error: 'Database not available.' };
 
-  // Enforce capacity bounds when RSVPing 'going'
+  const existingQuery = supabase
+    .from('event_attendees')
+    .select('rsvp_status, check_in_code, guest_count')
+    .eq('event_id', eventId)
+    .eq('profile_id', user.id) as any;
+
+  const existing =
+    typeof existingQuery?.maybeSingle === 'function'
+      ? await existingQuery.maybeSingle()
+      : { data: null };
+
+  const isTogglingOff =
+    Boolean(existing.data) &&
+    existing.data?.rsvp_status === targetStatus &&
+    (targetStatus !== 'going' || (existing.data?.guest_count ?? 1) === guestCount);
+
+  if (isTogglingOff) {
+    await supabase
+      .from('event_attendees')
+      .update({ rsvp_status: 'cancelled' })
+      .eq('event_id', eventId)
+      .eq('profile_id', user.id);
+
+    safeRevalidatePath('/events');
+    safeRevalidatePath(`/events/${eventId}`);
+    return { status: 'cancelled' };
+  }
+
+  // Enforce capacity bounds only when adding or increasing 'going' seats
   if (targetStatus === 'going') {
     const { data: eventData } = await supabase
       .from('events')
@@ -230,48 +258,28 @@ export async function rsvpAction(
     }
   }
 
-  const existing = await supabase
-    .from('event_attendees')
-    .select('rsvp_status, check_in_code')
-    .eq('event_id', eventId)
-    .eq('profile_id', user.id)
-    .maybeSingle();
+  const checkInCode =
+    existing.data?.check_in_code ||
+    (await import('node:crypto')).randomBytes(6).toString('hex').toUpperCase();
 
-  if (existing.data && existing.data.rsvp_status === targetStatus) {
-    await supabase
-      .from('event_attendees')
-      .update({ rsvp_status: 'cancelled' })
-      .eq('event_id', eventId)
-      .eq('profile_id', user.id);
+  const { error: upsertErr } = await supabase.from('event_attendees').upsert(
+    {
+      event_id: eventId,
+      profile_id: user.id,
+      rsvp_status: targetStatus,
+      guest_count: targetStatus === 'going' ? guestCount : 1,
+      check_in_code: checkInCode,
+    },
+    { onConflict: 'event_id,profile_id' }
+  );
 
-    safeRevalidatePath('/events');
-    safeRevalidatePath(`/events/${eventId}`);
-    return { status: 'cancelled' };
-  } else {
-    const checkInCode =
-      existing.data?.check_in_code ||
-      Math.random().toString(36).substring(2, 8).toUpperCase() +
-        Math.random().toString(36).substring(2, 8).toUpperCase();
-
-    const { error: upsertErr } = await supabase.from('event_attendees').upsert(
-      {
-        event_id: eventId,
-        profile_id: user.id,
-        rsvp_status: targetStatus,
-        guest_count: targetStatus === 'going' ? guestCount : 1,
-        check_in_code: checkInCode,
-      },
-      { onConflict: 'event_id,profile_id' }
-    );
-
-    if (upsertErr) {
-      return { status: null, error: upsertErr.message };
-    }
-
-    safeRevalidatePath('/events');
-    safeRevalidatePath(`/events/${eventId}`);
-    return { status: targetStatus, checkInCode };
+  if (upsertErr) {
+    return { status: null, error: upsertErr.message };
   }
+
+  safeRevalidatePath('/events');
+  safeRevalidatePath(`/events/${eventId}`);
+  return { status: targetStatus, checkInCode };
 }
 
 /**

@@ -51,6 +51,10 @@ export class CanvasCompositor {
     else if (aspectRatio === '9:16') targetRatio = 9 / 16;
     else if (aspectRatio === '16:9') targetRatio = 16 / 9;
 
+    if (sourceWidth <= 0 || sourceHeight <= 0) {
+      return { width: Math.max(0, sourceWidth), height: Math.max(0, sourceHeight) };
+    }
+
     const currentRatio = sourceWidth / sourceHeight;
     if (currentRatio > targetRatio) {
       // Source is wider than target; crop sides
@@ -88,6 +92,10 @@ export class CanvasCompositor {
     const srcH = isVideo
       ? (sourceImage as HTMLVideoElement).videoHeight
       : (sourceImage as HTMLImageElement).naturalHeight || (sourceImage as HTMLImageElement).height;
+
+    if (srcW <= 0 || srcH <= 0) {
+      throw new Error('Source media has invalid dimensions (width or height is 0)');
+    }
 
     const { width: targetW, height: targetH } = this.calculateDimensions(
       srcW,
@@ -156,7 +164,19 @@ export class CanvasCompositor {
       Math.abs(videoElement.currentTime - timestampMs / 1000) > 0.1
     ) {
       try {
-        videoElement.currentTime = timestampMs / 1000;
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            videoElement.removeEventListener?.('seeked', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, 1500);
+          videoElement.addEventListener?.('seeked', finish, { once: true });
+          videoElement.currentTime = timestampMs / 1000;
+        });
       } catch {
         // ignore if not seekable in mock/runtime
       }

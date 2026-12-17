@@ -7,8 +7,10 @@ export async function GET(request: NextRequest) {
     const q = searchParams.get('q') || '';
     const category = searchParams.get('category') || undefined;
     const country = searchParams.get('country') || undefined;
-    const limit = parseInt(searchParams.get('limit') || '20', 10);
-    const page = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '20', 10);
+    const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 20;
+    const page = Number.isFinite(rawPage) ? Math.max(rawPage, 1) : 1;
 
     const results = await universalSearchAction({
       term: q,

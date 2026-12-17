@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { validateForgePublishPayload, type ForgePublishPayload, type ForgePublishResult } from '@caribbean/api';
-import { createSupabaseServerClient } from '../../../../../lib/supabase/server';
+import { createServiceSupabaseClient } from '../../../../../lib/supabase/server';
 import { isBannedTesterAccount, BANNED_TESTER_USER_IDS } from '../../../../../lib/auth/banned-testers';
+
+function safeSecretEqual(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -9,14 +18,14 @@ export async function POST(req: NextRequest) {
   const apiKey = req.headers.get('x-forge-key') || req.headers.get('authorization')?.replace('Bearer ', '');
   const expectedKey = process.env.FORGE_SERVICE_API_KEY;
 
-  if (!expectedKey || apiKey !== expectedKey) {
+  if (!expectedKey || !safeSecretEqual(apiKey, expectedKey)) {
     return NextResponse.json(
       { success: false, platform: 'tukubi', error: 'Unauthorized: Invalid or missing Forge Service Key', timestamp: new Date().toISOString() },
       { status: 401 }
     );
   }
 
-  const supabase = await createSupabaseServerClient();
+  const supabase = await createServiceSupabaseClient();
   if (!supabase) {
     return NextResponse.json(
       { success: false, platform: 'tukubi', error: 'Internal server error: Database unreachable', timestamp: new Date().toISOString() },
@@ -28,7 +37,7 @@ export async function POST(req: NextRequest) {
   const { data: flag } = await supabase
     .from('feature_flags')
     .select('is_enabled')
-    .eq('flag_name', 'forge_integration_enabled')
+    .eq('key', 'forge_integration_enabled')
     .maybeSingle();
 
   if (!flag || !flag.is_enabled) {

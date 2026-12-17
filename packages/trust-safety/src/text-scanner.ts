@@ -56,7 +56,7 @@ export async function scanTextAndUrls(
   }
 
   if (adapter.isConfigured !== false) {
-    const aiRes = await adapter.scanText(input);
+    const aiRes = await adapter.scanText(input).catch(() => null);
     if (aiRes) {
       (Object.keys(aiRes.signals) as Array<keyof ContentSignals>).forEach((k) => {
         const val = aiRes.signals[k];
@@ -81,5 +81,6 @@ export async function scanTextAndUrls(
     signals,
     flaggedReasons: Array.from(new Set(reasons)),
     provider: 'deterministic_baseline',
+    csamDetected: (signals.csam ?? 0) >= 0.5,
   };
 }

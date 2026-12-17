@@ -76,19 +76,20 @@ export default function StoryViewerModal({ stories, initialIndex = 0, onClose }:
     const step = (interval / 5000) * 100; 
 
     timerRef.current = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          handleNextStory();
-          return 0;
-        }
-        return prev + step;
-      });
+      setProgress((prev) => Math.min(100, prev + step));
     }, interval);
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isPaused, currentIndex, handleNextStory]);
+  }, [isPaused, currentIndex]);
+
+  useEffect(() => {
+    if (progress >= 100) {
+      setProgress(0);
+      handleNextStory();
+    }
+  }, [progress, handleNextStory]);
 
   if (!stories[currentIndex]) return null;
   const currentStory = stories[currentIndex];
@@ -118,7 +119,19 @@ export default function StoryViewerModal({ stories, initialIndex = 0, onClose }:
         </div>
       );
     } else if (currentStory.mediaType === 'video') {
-      return <video autoPlay src={currentStory.mediaUrl} className="absolute inset-0 w-full h-full object-cover" />;
+      return (
+        <video
+          autoPlay
+          playsInline
+          src={currentStory.mediaUrl}
+          ref={(el) => {
+            if (!el) return;
+            if (isPaused && !el.paused) el.pause();
+            else if (!isPaused && el.paused) void el.play().catch(() => {});
+          }}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      );
     } else {
       /* eslint-disable-next-line @next/next/no-img-element */
       return <img src={currentStory.mediaUrl} alt="Story Media" className="absolute inset-0 w-full h-full object-cover" />;

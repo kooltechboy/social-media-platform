@@ -338,6 +338,12 @@ export async function applyTargetModerationDecision(
             '[trust-safety/case-effects] Failed to remove promoted media from public bucket:',
             pubRmErr.message || pubRmErr
           );
+          return {
+            ok: false,
+            status: 500,
+            error: pubRmErr.message || 'Failed to remove promoted media from public bucket.',
+            recipientId,
+          };
         }
       }
 

@@ -104,12 +104,29 @@ export function isPrivateIpv6(ip: string): boolean {
     return true;
   }
 
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1)
+  // IPv4-mapped IPv6: both dotted-decimal (::ffff:127.0.0.1) and WHATWG URL hex-normalized (::ffff:7f00:1)
   if (clean.startsWith('::ffff:') || clean.startsWith('0:0:0:0:0:ffff:')) {
-    const ipv4Part = clean.split(':').pop();
-    if (ipv4Part && ipv4Part.includes('.')) {
-      return isPrivateIpv4(ipv4Part);
+    const suffix = clean.startsWith('::ffff:')
+      ? clean.slice('::ffff:'.length)
+      : clean.slice('0:0:0:0:0:ffff:'.length);
+    if (suffix.includes('.')) {
+      return isPrivateIpv4(suffix);
     }
+    // Hex form: two 16-bit hextets e.g. 7f00:1 or a9fe:a9fe
+    const hexParts = suffix.split(':');
+    if (hexParts.length === 2 && /^[0-9a-f]{1,4}$/.test(hexParts[0]) && /^[0-9a-f]{1,4}$/.test(hexParts[1])) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      return isPrivateIpv4(dotted);
+    }
+    // Any other unrecognized ::ffff: form is conservatively blocked
+    return true;
+  }
+
+  // NAT64 well-known prefix (64:ff9b::/96) — can embed private IPv4 targets
+  if (clean.startsWith('64:ff9b:')) {
+    return true;
   }
 
   // Unique local (fc00::/7) -> fc.. or fd..
@@ -310,63 +327,21 @@ export async function safeFetch(
       const contentLengthHeader = response.headers.get('content-length');
       const parsedContentLength = contentLengthHeader ? parseInt(contentLengthHeader, 10) : NaN;
 
-      return {
-        ok: response.ok,
-        status: response.status,
-        statusText: response.statusText,
-        url: validatedUrl.toString(),
-        headers: response.headers,
-        textHead: async (maxHeadBytes = 512 * 1024) => {
-          const reader = response.body?.getReader();
-          if (!reader) {
-            const txt = await response.text();
-            return txt.slice(0, maxHeadBytes);
-          }
-
-          const decoder = new TextDecoder('utf-8');
-          let accumulated = '';
-          let totalBytes = 0;
-
-          try {
-            while (totalBytes < maxHeadBytes) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                const remaining = maxHeadBytes - totalBytes;
-                const slice = value.length > remaining ? value.subarray(0, remaining) : value;
-                totalBytes += slice.length;
-                accumulated += decoder.decode(slice, { stream: true });
-                if (/<\/head>/i.test(accumulated)) {
-                  break;
-                }
-              }
-            }
-            accumulated += decoder.decode();
-          } finally {
-            try {
-              await reader.cancel();
-            } catch {
-              // Ignore cancel errors
-            }
-          }
-
-          return accumulated;
-        },
-        text: async () => {
+      const readBoundedBytes = async (): Promise<Uint8Array> => {
+        try {
           if (!isNaN(parsedContentLength) && parsedContentLength > maxSizeBytes) {
             throw new SsrfSecurityError(
               `Response payload size ${parsedContentLength} bytes exceeds maximum allowed limit ${maxSizeBytes} bytes`,
               'PAYLOAD_TOO_LARGE'
             );
           }
-          // Read with size cap
           const reader = response.body?.getReader();
           if (!reader) {
-            const txt = await response.text();
-            if (txt.length > maxSizeBytes) {
-              throw new SsrfSecurityError('Text payload exceeds maximum allowed size', 'PAYLOAD_TOO_LARGE');
+            const buf = new Uint8Array(await response.arrayBuffer());
+            if (buf.byteLength > maxSizeBytes) {
+              throw new SsrfSecurityError('Payload exceeds maximum allowed size', 'PAYLOAD_TOO_LARGE');
             }
-            return txt;
+            return buf;
           }
 
           const chunks: Uint8Array[] = [];
@@ -391,21 +366,76 @@ export async function safeFetch(
             combined.set(c, offset);
             offset += c.length;
           }
-          return new TextDecoder('utf-8').decode(combined);
+          return combined;
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+
+      return {
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        url: validatedUrl.toString(),
+        headers: response.headers,
+        textHead: async (maxHeadBytes = 512 * 1024) => {
+          try {
+            const reader = response.body?.getReader();
+            if (!reader) {
+              const txt = await response.text();
+              return txt.slice(0, maxHeadBytes);
+            }
+
+            const decoder = new TextDecoder('utf-8');
+            let accumulated = '';
+            let totalBytes = 0;
+
+            try {
+              while (totalBytes < maxHeadBytes) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) {
+                  const remaining = maxHeadBytes - totalBytes;
+                  const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+                  totalBytes += slice.length;
+                  accumulated += decoder.decode(slice, { stream: true });
+                  if (/<\/head>/i.test(accumulated)) {
+                    break;
+                  }
+                }
+              }
+              accumulated += decoder.decode();
+            } finally {
+              try {
+                await reader.cancel();
+              } catch {
+                // Ignore cancel errors
+              }
+            }
+
+            return accumulated;
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        },
+        text: async () => {
+          const bytes = await readBoundedBytes();
+          return new TextDecoder('utf-8').decode(bytes);
         },
         json: async <T = unknown>() => {
-          const txt = await response.text();
-          if (txt.length > maxSizeBytes) {
-            throw new SsrfSecurityError('JSON payload exceeds maximum allowed size', 'PAYLOAD_TOO_LARGE');
-          }
+          const bytes = await readBoundedBytes();
+          const txt = new TextDecoder('utf-8').decode(bytes);
           return JSON.parse(txt) as T;
         },
         blob: async () => {
-          return response.blob();
+          const bytes = await readBoundedBytes();
+          const contentType = response.headers.get('content-type') || 'application/octet-stream';
+          return new Blob([bytes.buffer as ArrayBuffer], { type: contentType });
         },
       };
-    } finally {
+    } catch (err) {
       clearTimeout(timeoutId);
+      throw err;
     }
   }
 

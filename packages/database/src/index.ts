@@ -82,14 +82,25 @@ export interface RlsTestCase {
   shouldSeeRows: boolean;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function buildRlsAssertion(test: RlsTestCase): RlsAssertion {
-  const setRole = test.role.role === 'service' ? 'service_role' : test.role.role;
-  const claim = test.role.userId
-    ? `set claim request.jwt.claims to '{"sub":"${test.role.userId}","role":"authenticated"}';`
-    : `set claim request.jwt.claims to '{"role":"${setRole}"}';`;
+  const pgRole =
+    test.role.role === 'service'
+      ? 'service_role'
+      : test.role.role === 'anon'
+        ? 'anon'
+        : 'authenticated';
+  if (test.role.userId && !UUID_REGEX.test(test.role.userId)) {
+    throw new Error(`Invalid userId UUID for RLS assertion: ${test.role.userId}`);
+  }
+  const claimsJson = test.role.userId
+    ? JSON.stringify({ sub: test.role.userId, role: 'authenticated' })
+    : JSON.stringify({ role: pgRole });
+  const claimSql = `set local role ${pgRole}; select set_config('request.jwt.claims', $1, true);`;
   const statement: SqlStatement = {
-    text: `begin; ${claim} select count(*)::int as count from public.${test.table}; rollback;`,
-    params: [],
+    text: `begin; ${claimSql} select count(*)::int as count from public.${test.table}; rollback;`,
+    params: [claimsJson],
   };
   return {
     name: `${test.role.role} ${test.operation} on ${test.table} should ${test.shouldSeeRows ? 'see rows' : 'see zero rows'}`,

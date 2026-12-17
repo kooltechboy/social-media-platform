@@ -181,7 +181,18 @@ export class PayPalAdapter implements PSPAdapter {
       const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
       const accessToken = await this.getAccessToken();
 
-      const refundRes = await fetch(`${baseUrl}/v2/payments/captures/${params.providerTransactionId}/refund`, {
+      const safeCaptureId = encodeURIComponent(String(params.providerTransactionId || '').trim());
+      if (!safeCaptureId || !/^[A-Za-z0-9_-]{4,128}$/.test(String(params.providerTransactionId || '').trim())) {
+        return {
+          success: false,
+          providerRefundId: '',
+          providerName: this.providerName,
+          status: 'failed',
+          errorMessage: 'Invalid PayPal capture identifier',
+        };
+      }
+
+      const refundRes = await fetch(`${baseUrl}/v2/payments/captures/${safeCaptureId}/refund`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -251,10 +262,14 @@ export class PayPalAdapter implements PSPAdapter {
 
   async captureOrder(orderId: string): Promise<any> {
     if (!this.isConfigured) throw new Error('PayPal credentials are unavailable');
+    const trimmedOrderId = String(orderId || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,128}$/.test(trimmedOrderId)) {
+      throw new Error('Invalid PayPal order identifier');
+    }
     const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
     const accessToken = await this.getAccessToken();
 
-    const res = await fetch(`${baseUrl}/v2/checkout/orders/${orderId}/capture`, {
+    const res = await fetch(`${baseUrl}/v2/checkout/orders/${encodeURIComponent(trimmedOrderId)}/capture`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -428,11 +443,16 @@ export class PayPalAdapter implements PSPAdapter {
       return { success: false, errorMessage: 'PayPal credentials are unavailable' };
     }
 
+    const trimmedSubId = String(subscriptionId || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,128}$/.test(trimmedSubId)) {
+      return { success: false, errorMessage: 'Invalid PayPal subscription identifier' };
+    }
+
     try {
       const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
       const accessToken = await this.getAccessToken();
 
-      const res = await fetch(`${baseUrl}/v1/billing/subscriptions/${subscriptionId}/cancel`, {
+      const res = await fetch(`${baseUrl}/v1/billing/subscriptions/${encodeURIComponent(trimmedSubId)}/cancel`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -456,10 +476,14 @@ export class PayPalAdapter implements PSPAdapter {
 
   async getSubscription(subscriptionId: string): Promise<{ status: string; currentPeriodEnd?: string; raw?: unknown }> {
     if (!this.isConfigured) throw new Error('PayPal credentials are unavailable');
+    const trimmedSubId = String(subscriptionId || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,128}$/.test(trimmedSubId)) {
+      throw new Error('Invalid PayPal subscription identifier');
+    }
     const baseUrl = this.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
     const accessToken = await this.getAccessToken();
 
-    const res = await fetch(`${baseUrl}/v1/billing/subscriptions/${subscriptionId}`, {
+    const res = await fetch(`${baseUrl}/v1/billing/subscriptions/${encodeURIComponent(trimmedSubId)}`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${accessToken}`,

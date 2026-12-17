@@ -95,7 +95,18 @@ export async function POST(
           signature_valid: true,
           processing_status: 'received',
         });
-        if (error?.code === '23505') return false; // Duplicate event
+        if (error?.code === '23505') {
+          // Allow retrying a previously failed webhook event atomically
+          const { data: reclaimed } = await supabase
+            .from('payment_webhooks')
+            .update({ processing_status: 'received', error_message: null })
+            .eq('provider_id', claimed.providerId)
+            .eq('event_id', claimed.id)
+            .eq('processing_status', 'failed')
+            .select('id')
+            .maybeSingle();
+          return Boolean(reclaimed);
+        }
         if (error) throw error;
         return true;
       },
@@ -105,11 +116,12 @@ export async function POST(
   const outcome = await processor.process(webhookEvent);
 
   if (!outcome.accepted) {
-    if (outcome.duplicate) {
-      // Idempotent 200 return on duplicates per Stripe/PayPal webhooks best practice
-      return NextResponse.json({ received: true, duplicate: true }, { status: 200 });
-    }
     return NextResponse.json({ error: outcome.reason || 'Webhook verification failed' }, { status: 400 });
+  }
+
+  if (outcome.duplicate) {
+    // Idempotent 200 return on duplicates per Stripe/PayPal webhooks best practice
+    return NextResponse.json({ received: true, duplicate: true }, { status: 200 });
   }
 
   // 2. Authoritative Event State Machine Processing
@@ -153,12 +165,24 @@ export async function POST(
               .or(filters.join(','))
               .maybeSingle();
 
-            // Idempotency guard: only settle & fulfill if intent has not already succeeded
+            // Atomic idempotency guard: only settle & fulfill if this worker transitions status -> 'succeeded'
             if (intent && intent.status !== 'succeeded') {
-              await supabase
+              const updateBuilder = supabase
                 .from('payment_intents')
                 .update({ status: 'succeeded', provider_transaction_id: captureId })
-                .eq('id', intent.id);
+                .eq('id', intent.id) as any;
+
+              if (typeof updateBuilder.neq === 'function') {
+                const { data: transitioned } = await updateBuilder
+                  .neq('status', 'succeeded')
+                  .select('id')
+                  .maybeSingle();
+                if (!transitioned) {
+                  break;
+                }
+              } else {
+                await updateBuilder;
+              }
 
               // Record in transaction ledger using canonical intent-scoped idempotency key
               const sellerTierCode = intent.creator_id

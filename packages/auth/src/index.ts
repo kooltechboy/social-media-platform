@@ -108,7 +108,7 @@ export class AuthManager {
         .maybeSingle(),
       supabaseClient
         .from('accounts')
-        .select('role')
+        .select('role, status')
         .eq('profile_id', user.id)
         .maybeSingle()
         .catch(() => ({ data: null })),
@@ -120,6 +120,10 @@ export class AuthManager {
     }
 
     const account = (accountRes as { data: Record<string, unknown> | null })?.data;
+    const accountStatus = typeof account?.status === 'string' ? account.status : null;
+    if (accountStatus && accountStatus !== 'active') {
+      return null;
+    }
     const systemRole = (account?.role as SystemRole) ?? 'user';
 
     // Step 3 — Build the session
@@ -142,11 +146,28 @@ export class AuthManager {
   }
 
   /**
-   * Formats Passkey WebAuthn challenge payload
+   * Formats Passkey WebAuthn challenge payload with cryptographically random 32-byte challenge.
    */
   public static createPasskeyChallenge(userId: string) {
+    const bytes = new Uint8Array(32);
+    if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+      globalThis.crypto.getRandomValues(bytes);
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const nodeCrypto = require('node:crypto') as { randomBytes: (n: number) => Uint8Array };
+      bytes.set(nodeCrypto.randomBytes(32));
+    }
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const challenge =
+      typeof Buffer !== 'undefined'
+        ? Buffer.from(bytes).toString('base64url')
+        : btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
     return {
-      challenge: `chk_${Date.now()}_${userId}`,
+      challenge,
       rp: { name: 'TUKUBI', id: 'tukubi.com' },
       user: { id: userId, name: userId, displayName: 'Caribbean User' },
       pubKeyCredParams: [{ alg: -7, type: 'public-key' }],

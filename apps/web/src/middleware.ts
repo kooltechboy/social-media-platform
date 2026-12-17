@@ -154,7 +154,14 @@ export async function middleware(request: NextRequest) {
       },
       setAll(cookiesToSet) {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
+        response = NextResponse.next({ request: { headers: requestHeaders } });
+        if (!existingLocale && targetLocale) {
+          response.cookies.set('tukubi_locale', targetLocale, {
+            path: '/',
+            maxAge: 31536000,
+            sameSite: 'lax',
+          });
+        }
         cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
       },
     },

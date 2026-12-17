@@ -312,17 +312,31 @@ function ActiveLivePlayer({
             name = user.displayName;
           }
 
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(row.id),
+          setMessages((prev) => {
+            const rowId = String(row.id);
+            if (prev.some((m) => m.id === rowId)) return prev;
+            // Reconcile optimistic message sent by current user to avoid duplicates
+            const optimisticIdx = prev.findIndex(
+              (m) =>
+                m.id.startsWith('optimistic-') &&
+                m.sender_id === row.sender_id &&
+                m.body === row.body
+            );
+            const incoming: ChatMessage = {
+              id: rowId,
               body: row.body,
               sender_id: row.sender_id,
               display_name: name,
               isHost: row.sender_id === stream.creator_id,
               created_at: row.created_at,
-            },
-          ]);
+            };
+            if (optimisticIdx !== -1) {
+              const next = [...prev];
+              next[optimisticIdx] = incoming;
+              return next;
+            }
+            return [...prev, incoming];
+          });
         }
       )
       .subscribe();
@@ -462,7 +476,7 @@ function ActiveLivePlayer({
 
     if (user) {
       const optimisticMsg: ChatMessage = {
-        id: String(Date.now()),
+        id: `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         body,
         sender_id: user.id,
         display_name: user.displayName,

@@ -123,8 +123,11 @@ export default function MessageThread({
   // Options dropdown state for a message
   const [activeMenuMessageId, setActiveMenuMessageId] = useState<string | null>(null);
 
-  // Offline / Network state
-  const [isOffline, setIsOffline] = useState(typeof window !== 'undefined' ? !navigator.onLine : false);
+  // Offline / Network state (initialize false on SSR to prevent hydration mismatch, sync on mount)
+  const [isOffline, setIsOffline] = useState(false);
+  useEffect(() => {
+    setIsOffline(!navigator.onLine);
+  }, []);
 
   // Realtime typing indicator state
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
@@ -642,25 +645,33 @@ export default function MessageThread({
     await deleteMessageAction(msgId, deleteType);
   }
 
-  // Handle emoji reaction toggle
+  // Handle emoji reaction toggle (immutable state update — safe in StrictMode)
   async function handleToggleReaction(messageId: string, emoji: string) {
     setMessages((prev) =>
       prev.map((m) => {
         if (m.id !== messageId) return m;
-        const reactions = [...(m.reactions || [])];
-        const existing = reactions.find((r) => r.emoji === emoji);
-        if (existing) {
-          if (existing.users.includes(currentUserId)) {
-            existing.count = Math.max(0, existing.count - 1);
-            existing.users = existing.users.filter((u) => u !== currentUserId);
-          } else {
-            existing.count += 1;
-            existing.users.push(currentUserId);
-          }
-        } else {
-          reactions.push({ emoji, count: 1, users: [currentUserId] });
-        }
-        return { ...m, reactions: reactions.filter((r) => r.count > 0) };
+        const currentReactions = m.reactions || [];
+        const hasExisting = currentReactions.some((r) => r.emoji === emoji);
+        const nextReactions = hasExisting
+          ? currentReactions
+              .map((r) => {
+                if (r.emoji !== emoji) return r;
+                if (r.users.includes(currentUserId)) {
+                  return {
+                    ...r,
+                    count: Math.max(0, r.count - 1),
+                    users: r.users.filter((u) => u !== currentUserId),
+                  };
+                }
+                return {
+                  ...r,
+                  count: r.count + 1,
+                  users: [...r.users, currentUserId],
+                };
+              })
+              .filter((r) => r.count > 0)
+          : [...currentReactions, { emoji, count: 1, users: [currentUserId] }];
+        return { ...m, reactions: nextReactions };
       })
     );
 

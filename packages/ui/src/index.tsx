@@ -10,6 +10,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 export const Button: React.FC<ButtonProps> = ({
   variant = 'primary',
   size = 'md',
+  type = 'button',
   children,
   className = '',
   ...props
@@ -31,6 +32,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <button
+      type={type}
       className={`${baseStyle} ${variantStyles[variant]} ${sizeStyles[size]} ${className}`}
       {...props}
     >
@@ -79,17 +81,24 @@ export interface AvatarProps {
 }
 
 export const Avatar: React.FC<AvatarProps> = ({ src, fallback, size = 'md' }: AvatarProps) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const sizeStyles: Record<'sm' | 'md' | 'lg', string> = {
     sm: 'w-8 h-8 md:w-9 md:h-9 text-xs md:text-sm',
     md: 'w-10 h-10 md:w-11 md:h-11 text-sm md:text-base',
     lg: 'w-14 h-14 md:w-16 md:h-16 text-base md:text-lg',
   };
 
-  if (src) {
+  if (src && !imgFailed) {
     return (
       <img
         src={src}
         alt={fallback}
+        onError={() => setImgFailed(true)}
         className={`${sizeStyles[size]} rounded-full object-cover border-2 border-brand-goldenHour`}
       />
     );
@@ -109,15 +118,30 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   error?: string;
 }
 
-export const Input: React.FC<InputProps> = ({ label, error, className = '', ...props }: InputProps) => {
+export const Input: React.FC<InputProps> = ({ label, error, id, className = '', ...props }: InputProps) => {
+  const generatedId = React.useId();
+  const inputId = id ?? generatedId;
+  const errorId = error ? `${inputId}-error` : undefined;
+
   return (
     <div className="space-y-1.5 w-full">
-      {label && <label className="block text-xs md:text-sm font-bold text-brand-sandstone/80">{label}</label>}
+      {label && (
+        <label htmlFor={inputId} className="block text-xs md:text-sm font-bold text-brand-sandstone/80">
+          {label}
+        </label>
+      )}
       <input
+        id={inputId}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={errorId}
         className={`w-full bg-brand-twilight border ${error ? 'border-rose-500' : 'border-brand-dusk'} rounded-xl px-4 py-2.5 md:py-3 text-sm md:text-base min-h-[42px] md:min-h-[46px] text-brand-sandstone placeholder-brand-sandstone/50 focus:outline-none focus:border-brand-sunriseCoral transition-colors ${className}`}
         {...props}
       />
-      {error && <p className="text-xs md:text-sm text-rose-400 font-medium">{error}</p>}
+      {error && (
+        <p id={errorId} role="alert" className="text-xs md:text-sm text-rose-400 font-medium">
+          {error}
+        </p>
+      )}
     </div>
   );
 };
@@ -127,15 +151,30 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
   error?: string;
 }
 
-export const Textarea: React.FC<TextareaProps> = ({ label, error, className = '', ...props }: TextareaProps) => {
+export const Textarea: React.FC<TextareaProps> = ({ label, error, id, className = '', ...props }: TextareaProps) => {
+  const generatedId = React.useId();
+  const textareaId = id ?? generatedId;
+  const errorId = error ? `${textareaId}-error` : undefined;
+
   return (
     <div className="space-y-1.5 w-full">
-      {label && <label className="block text-xs md:text-sm font-bold text-brand-sandstone/80">{label}</label>}
+      {label && (
+        <label htmlFor={textareaId} className="block text-xs md:text-sm font-bold text-brand-sandstone/80">
+          {label}
+        </label>
+      )}
       <textarea
+        id={textareaId}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={errorId}
         className={`w-full bg-brand-twilight border ${error ? 'border-rose-500' : 'border-brand-dusk'} rounded-xl px-4 py-2.5 md:py-3 text-sm md:text-base text-brand-sandstone placeholder-brand-sandstone/50 focus:outline-none focus:border-brand-sunriseCoral transition-colors resize-none leading-relaxed ${className}`}
         {...props}
       />
-      {error && <p className="text-xs md:text-sm text-rose-400 font-medium">{error}</p>}
+      {error && (
+        <p id={errorId} role="alert" className="text-xs md:text-sm text-rose-400 font-medium">
+          {error}
+        </p>
+      )}
     </div>
   );
 };
@@ -195,7 +234,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   className = '',
 }) => {
   return (
-    <header className={`space-y-4 ${className}`} role="region" aria-label={title}>
+    <header className={`space-y-4 ${className}`} aria-label={title}>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-5">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           {backHref && (

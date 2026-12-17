@@ -141,17 +141,36 @@ export async function createCommunityAction(
   const policy = new CommunityPolicy();
   const slug = policy.slugify(name);
 
-  const { error: insertErr } = await supabase.from('communities').insert({
-    name,
-    slug: `${slug}-${Date.now().toString(36)}`,
-    description: description || null,
-    join_policy: joinPolicy,
-    country_iso: countryIso,
-    created_by: user.id,
-    member_count: 1,
-  });
+  const { data: createdCommunity, error: insertErr } = await supabase
+    .from('communities')
+    .insert({
+      name,
+      slug: `${slug}-${Date.now().toString(36)}`,
+      description: description || null,
+      join_policy: joinPolicy,
+      country_iso: countryIso,
+      created_by: user.id,
+      member_count: 1,
+    })
+    .select('id')
+    .single();
 
-  if (insertErr) return { error: insertErr.message, success: null };
+  if (insertErr || !createdCommunity) {
+    return { error: insertErr?.message || 'Failed to create community.', success: null };
+  }
+
+  // Register creator as active admin member so they can post & manage immediately
+  await supabase
+    .from('community_members')
+    .upsert(
+      {
+        community_id: createdCommunity.id,
+        profile_id: user.id,
+        role: 'admin',
+        membership_status: 'active',
+      },
+      { onConflict: 'community_id,profile_id' }
+    );
 
   revalidatePath('/communities');
   return { error: null, success: 'Community created.' };

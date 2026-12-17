@@ -15,8 +15,10 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const unreadOnly = searchParams.get('unread_only') === 'true';
-  const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '30', 10), 1), 100);
-  const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10), 0);
+  const rawLimit = Number.parseInt(searchParams.get('limit') || '30', 10);
+  const rawOffset = Number.parseInt(searchParams.get('offset') || '0', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 30;
+  const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0;
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
