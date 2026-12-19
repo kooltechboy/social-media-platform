@@ -50,7 +50,7 @@ Required pattern library: buttons, forms, cards, navigation, modals/sheets, tabl
 
 ## 6. Mobile-Specific Rules
 
-- Native-feel navigation: Home, Explore, Create (+), Communities, Messages.
+- Native-feel navigation: Home, Explore, Create (+), Messages, Profile (aligned with ADR-014).
 - Design for mid-range Android first (performance budget applies to design choices: image placeholders, lightweight motion).
 - Offline/poor-connectivity states are designed states, not error pages.
 
