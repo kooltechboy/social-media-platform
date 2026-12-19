@@ -48,13 +48,17 @@ export function PWAInstallPrompt({
 }: PWAInstallPromptProps) {
   const [isVisible, setIsVisible] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  const [showManualHint, setShowManualHint] = useState(false);
 
   const isIosSafari = platform.isIOS && platform.isSafari;
+
+  const isMobileDevice = platform.isAndroid || platform.isIOS;
+  const shouldOfferPrompt = isInstallable || isMobileDevice;
 
   useEffect(() => {
     // Suppress permanently if already installed or running in standalone display mode,
     // or temporarily if dismissed within the 7-day localStorage cooldown.
-    if (!isInstallable || isInstalled || isStandalone || isDismissed) {
+    if (!shouldOfferPrompt || isInstalled || isStandalone || isDismissed) {
       setIsVisible(false);
       return;
     }
@@ -67,14 +71,17 @@ export function PWAInstallPrompt({
     }, showDelayMs);
 
     return () => clearTimeout(timer);
-  }, [isInstallable, isInstalled, isStandalone, isDismissed, isIosSafari, platform.isAndroid, showDelayMs]);
+  }, [shouldOfferPrompt, isInstalled, isStandalone, isDismissed, isIosSafari, platform.isAndroid, showDelayMs]);
 
   if (!isVisible) return null;
 
   const handleInstall = async () => {
     setIsInstalling(true);
     try {
-      await onInstall();
+      const outcome = await onInstall();
+      if (outcome === 'unsupported') {
+        setShowManualHint(true);
+      }
     } finally {
       setIsInstalling(false);
     }
@@ -211,6 +218,15 @@ export function PWAInstallPrompt({
                 <span>{isInstalling ? 'Installing…' : 'Web App (PWA)'}</span>
               </button>
             </div>
+            {showManualHint && (
+              <p
+                role="status"
+                className="text-[11px] text-[#CBD5E1] bg-[#15213A]/85 border border-[#0EA5E9]/30 rounded-lg px-2.5 py-2 leading-snug"
+              >
+                Open your browser menu (<strong>&#8942;</strong> or <strong>Share</strong>) and select{' '}
+                <strong>Install app</strong> / <strong>Add to Home Screen</strong>.
+              </p>
+            )}
           </div>
         )}
 

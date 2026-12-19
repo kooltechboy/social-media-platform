@@ -32,6 +32,7 @@ export function DownloadAppChooser({ androidRelease }: DownloadAppChooserProps) 
   const pwa = usePwa();
   const [copiedHash, setCopiedHash] = useState(false);
   const [installingPwa, setInstallingPwa] = useState(false);
+  const [showManualPwaHelp, setShowManualPwaHelp] = useState(false);
 
   const apkUrl =
     androidRelease?.download_url || '/downloads/tukubi-android-latest.apk';
@@ -43,7 +44,10 @@ export function DownloadAppChooser({ androidRelease }: DownloadAppChooserProps) 
   const handleInstallPwa = async () => {
     setInstallingPwa(true);
     try {
-      await pwa.promptInstall();
+      const outcome = await pwa.promptInstall();
+      if (outcome === 'unsupported') {
+        setShowManualPwaHelp(true);
+      }
     } finally {
       setInstallingPwa(false);
     }
@@ -262,6 +266,15 @@ export function DownloadAppChooser({ androidRelease }: DownloadAppChooserProps) 
               <p className="text-[11px] text-[#94A3B8] text-center leading-snug">
                 No file download needed. Launch directly from your Home Screen.
               </p>
+              {showManualPwaHelp && !isIos && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-[#15213A]/85 border border-[#0EA5E9]/30 p-3 text-[11.5px] text-[#E8EDF5] leading-relaxed"
+                >
+                  Open your browser menu (<strong>&#8942;</strong> or <strong>Share</strong>) and tap{' '}
+                  <strong>Install app</strong> or <strong>Add to Home Screen</strong> to install TUKUBI immediately.
+                </div>
+              )}
             </div>
           </article>
         </section>
