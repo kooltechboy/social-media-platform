@@ -13,6 +13,7 @@ import '../../../shared/widgets/tukubi_avatar.dart';
 import '../../../shared/widgets/tukubi_button.dart';
 import '../../feed/data/feed_repository.dart';
 import '../../feed/presentation/post_card.dart';
+import '../../messaging/data/messaging_repository.dart';
 import '../data/profile_repository.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -239,21 +240,60 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             },
                           )
                         else
-                          TukubiButton(
-                            label: switch (_relation) {
-                              FriendshipRelation.none => 'Add friend',
-                              FriendshipRelation.outgoingPending =>
-                                'Request sent (Cancel)',
-                              FriendshipRelation.incomingPending =>
-                                'Accept request',
-                              FriendshipRelation.accepted => 'Friends (Remove)',
-                            },
-                            variant: _relation == FriendshipRelation.none ||
-                                    _relation == FriendshipRelation.incomingPending
-                                ? TukubiButtonVariant.primary
-                                : TukubiButtonVariant.secondary,
-                            isLoading: _actionBusy,
-                            onPressed: _handleFriendAction,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TukubiButton(
+                                  label: switch (_relation) {
+                                    FriendshipRelation.none => 'Add friend',
+                                    FriendshipRelation.outgoingPending =>
+                                      'Cancel request',
+                                    FriendshipRelation.incomingPending =>
+                                      'Accept',
+                                    FriendshipRelation.accepted => 'Friends',
+                                  },
+                                  variant:
+                                      _relation == FriendshipRelation.none ||
+                                          _relation ==
+                                              FriendshipRelation.incomingPending
+                                      ? TukubiButtonVariant.primary
+                                      : TukubiButtonVariant.secondary,
+                                  isLoading: _actionBusy,
+                                  onPressed: _handleFriendAction,
+                                ),
+                              ),
+                              const SizedBox(width: TukubiSpacing.sm),
+                              Expanded(
+                                child: TukubiButton(
+                                  label: 'Message',
+                                  icon: Icons.chat_bubble_outline_rounded,
+                                  variant: TukubiButtonVariant.secondary,
+                                  onPressed: () async {
+                                    final targetId = _effectiveUserId;
+                                    final msgRepo = ref.read(
+                                      messagingRepositoryProvider,
+                                    );
+                                    if (targetId == null || msgRepo == null) {
+                                      return;
+                                    }
+                                    try {
+                                      final convId = await msgRepo
+                                          .getOrCreateDirectConversation(
+                                            targetId,
+                                          );
+                                      if (!context.mounted) return;
+                                      context.push('/messages/$convId');
+                                    } on AppException catch (e) {
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            SnackBar(content: Text(e.message)),
+                                          );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                       ],
                     ),

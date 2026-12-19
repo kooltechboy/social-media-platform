@@ -177,6 +177,11 @@ class _HomeFeedScreenState extends ConsumerState<HomeFeedScreen> {
         title: const TukubiLogo(height: 28),
         actions: [
           IconButton(
+            tooltip: 'Notifications',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () => context.push('/notifications'),
+          ),
+          IconButton(
             tooltip: 'Friends',
             icon: const Icon(Icons.people_outline_rounded),
             onPressed: () => context.push('/friends'),

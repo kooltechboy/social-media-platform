@@ -9,6 +9,9 @@ import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/signup_screen.dart';
 import '../../features/explore/presentation/explore_screen.dart';
 import '../../features/feed/presentation/home_feed_screen.dart';
+import '../../features/messaging/presentation/chat_thread_screen.dart';
+import '../../features/messaging/presentation/messages_inbox_screen.dart';
+import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
 import '../../features/posts/presentation/composer_screen.dart';
 import '../../features/posts/presentation/post_detail_screen.dart';
@@ -16,7 +19,6 @@ import '../../features/profiles/presentation/edit_profile_screen.dart';
 import '../../features/profiles/presentation/friends_screen.dart';
 import '../../features/profiles/presentation/profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
-import '../../features/shell/presentation/phase_placeholder_screens.dart';
 import '../../shared/widgets/state_views.dart';
 import 'scaffold_with_nav_bar.dart';
 
@@ -93,7 +95,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/messages',
-                builder: (_, _) => const MessagesShellScreen(),
+                builder: (_, _) => const MessagesInboxScreen(),
               ),
             ],
           ),
@@ -124,6 +126,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/friends',
         builder: (_, _) => const FriendsScreen(),
+      ),
+      GoRoute(
+        path: '/messages/:id',
+        builder: (_, state) => ChatThreadScreen(
+          conversationId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (_, _) => const NotificationsScreen(),
       ),
       GoRoute(
         path: '/settings',
