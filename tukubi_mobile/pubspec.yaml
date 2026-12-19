@@ -49,6 +49,10 @@ dependencies:
   intl: any
   flutter_localizations:
     sdk: flutter
+  image_picker: ^1.2.4
+  share_plus: ^13.3.1
+  uuid: ^4.7.0
+  mime: ^2.1.0
 
 dev_dependencies:
   flutter_test:

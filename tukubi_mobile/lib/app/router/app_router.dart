@@ -1,13 +1,20 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/supabase_providers.dart';
 import '../../features/auth/presentation/account_deletion_screen.dart';
 import '../../features/auth/presentation/forgot_password_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/signup_screen.dart';
+import '../../features/explore/presentation/explore_screen.dart';
+import '../../features/feed/presentation/home_feed_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
+import '../../features/posts/presentation/composer_screen.dart';
+import '../../features/posts/presentation/post_detail_screen.dart';
+import '../../features/profiles/presentation/edit_profile_screen.dart';
+import '../../features/profiles/presentation/friends_screen.dart';
+import '../../features/profiles/presentation/profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/shell/presentation/phase_placeholder_screens.dart';
 import '../../shared/widgets/state_views.dart';
@@ -62,7 +69,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/home',
-                builder: (_, _) => const HomeShellScreen(),
+                builder: (_, _) => const HomeFeedScreen(),
               ),
             ],
           ),
@@ -70,7 +77,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/explore',
-                builder: (_, _) => const ExploreShellScreen(),
+                builder: (_, _) => const ExploreScreen(),
               ),
             ],
           ),
@@ -78,7 +85,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/create',
-                builder: (_, _) => const CreateShellScreen(),
+                builder: (_, _) => const ComposerScreen(),
               ),
             ],
           ),
@@ -94,11 +101,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/profile',
-                builder: (_, _) => const ProfileShellScreen(),
+                builder: (_, _) => const ProfileScreen(),
               ),
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/post/:id',
+        builder: (_, state) =>
+            PostDetailScreen(postId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/user/:id',
+        builder: (_, state) =>
+            ProfileScreen(userId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/profile/edit',
+        builder: (_, _) => const EditProfileScreen(),
+      ),
+      GoRoute(
+        path: '/friends',
+        builder: (_, _) => const FriendsScreen(),
       ),
       GoRoute(
         path: '/settings',
