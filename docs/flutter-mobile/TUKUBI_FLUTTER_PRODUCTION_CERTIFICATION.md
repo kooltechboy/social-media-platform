@@ -46,14 +46,17 @@
 | **`flutter test`** | **`21/21` passed** (`app_exception_test`, `auth_validators_test`, `draft_store_test`, `explore_sanitizer_test`, `messaging_logic_test`, `phase4_5_logic_test`, `relative_time_test`, `widget_test`) |
 | **Static Security Scan (`tukubi_mobile/lib`)** | **Clean** — only hits are the `service_role` rejection guardrail in `app_config.dart` / `app.dart`. |
 | **Android Debug APK** | `tukubi_mobile/build/app/outputs/flutter-apk/app-debug.apk` — `177,839,860` bytes (**Succeeded**) |
-| **Android Release APK** | `tukubi_mobile/build/app/outputs/flutter-apk/app-release.apk` — `63,599,589` bytes (`60.7 MB`, **Succeeded**, icons tree-shaken `99.1%`) |
-| **Android Release APK SHA-256** | `F5430CC5066D2F57BC140E42548A20E543880B4973F9466A9D9374DA826C3384` |
-| **Android Release AAB** | `tukubi_mobile/build/app/outputs/bundle/release/app-release.aab` — `63,034,704` bytes (`60.1 MB`, **Succeeded**) |
-| **Android Release AAB SHA-256** | `CE416F5FC5C0392C12E54ED3EF030FD48A41D8F66EDFEF1A06C33EC754C443B8` |
-| **iOS Build** | **Not executed locally** (Windows host — macOS CI job configured in `.github/workflows/flutter-mobile.yml`). |
+| **Android Release APK (RSA-2048 Signed, `env/prod.json`)** | `tukubi_mobile/build/app/outputs/flutter-apk/app-release.apk` — `70,163,844` bytes (`66.9 MB`, **Succeeded**) |
+| **Android Release APK SHA-256** | `187241D0B2B5FCCEA6D693E000BFAB98F4722DD26BAB8FEF74338D25A81BDDC0` |
+| **Android Release AAB (RSA-2048 Signed, `env/prod.json`)** | `tukubi_mobile/build/app/outputs/bundle/release/app-release.aab` — `67,581,826` bytes (`64.5 MB`, **Succeeded**) |
+| **Android Release AAB SHA-256** | `F3ED1458A47CDDAA2A48230B3779414D47CC7FBCDCDE7EDDF0F3B0ACB13A125B` |
+| **Android Signing Cert Fingerprint (`ANDROID_SHA256_FINGERPRINTS`)** | `0E:FB:A9:19:17:A3:5E:99:E5:8F:D4:29:D7:AD:DD:2F:5E:E3:DE:44:75:2A:71:72:30:DD:C7:BE:22:18:FF:02` |
+| **Live Edge Functions (`qixlaqwohhrynownvqwp`)** | **4 `ACTIVE` (`verify_jwt: true`):** `compute-trending`, `reconcile-daily`, `send-mobile-push`, `purge-deleted-accounts` |
+| **Live Security Advisor Delta (post-`00128`)** | `anon_security_definer_function_executable`: **11 → 1** · `authenticated_security_definer_function_executable`: **54 → 48** |
+| **iOS Build** | **Not executed locally** (Windows host — macOS CI job configured + `PrivacyInfo.xcprivacy` added). |
 
-> [!WARNING]
-> Both release APK and AAB above were built with `env/example.json` placeholders and Gradle's **debug signing key**. Re-build with real `env/prod.json` and your production upload keystore before distributing externally (see [ANDROID_SIGNING_AND_DISTRIBUTION_GUIDE.md](ANDROID_SIGNING_AND_DISTRIBUTION_GUIDE.md)).
+> [!TIP]
+> Back up the gitignored keystore (`tukubi_mobile/android/tukubi-upload-keystore.jks`) and `tukubi_mobile/android/key.properties` into an encrypted vault immediately. Losing the keystore permanently blocks updates to direct-APK installs.
 
 ## 4. Remaining Pre-Launch Checklist (Owner / External Actions)
 1. **Android Production Signing & Direct Hosting:** Generate upload keystore, populate gitignored `android/key.properties` + `env/prod.json`, rebuild signed APK/AAB, set `ANDROID_SHA256_FINGERPRINTS` on Vercel, seed `public.mobile_app_releases`.

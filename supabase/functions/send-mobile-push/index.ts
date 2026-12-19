@@ -3,14 +3,7 @@
 // (APNs) tokens stored in public.mobile_push_tokens (migration 00129).
 //
 // SECURITY: Requires Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>.
-// Never exposes sensitive message bodies unnecessarily on lock screens.
-//
-// REQUIRED SECRETS (configure via `supabase secrets set`):
-//   SUPABASE_URL
-//   SUPABASE_SERVICE_ROLE_KEY
-//   FCM_PROJECT_ID (optional until Firebase project provisioned)
-//   FCM_ACCESS_TOKEN (or service account JWT exchange helper)
-//   APNS_KEY_ID / APNS_TEAM_ID / APNS_PRIVATE_KEY (optional until APNs provisioned)
+// Lock-screen privacy: defaults sensitive DM previews to neutral copy.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -53,7 +46,9 @@ Deno.serve(async (req: Request) => {
 
   if (!payload.recipient_user_id || !payload.title || !payload.route) {
     return new Response(
-      JSON.stringify({ error: 'recipient_user_id, title, and route are required' }),
+      JSON.stringify({
+        error: 'recipient_user_id, title, and route are required',
+      }),
       { status: 400, headers: { 'Content-Type': 'application/json' } }
     );
   }
@@ -72,25 +67,72 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const fcmConfigured = Boolean(
-    Deno.env.get('FCM_PROJECT_ID') && Deno.env.get('FCM_ACCESS_TOKEN')
-  );
-  const apnsConfigured = Boolean(
-    Deno.env.get('APNS_KEY_ID') &&
-      Deno.env.get('APNS_TEAM_ID') &&
-      Deno.env.get('APNS_PRIVATE_KEY')
-  );
+  const fcmProjectId = Deno.env.get('FCM_PROJECT_ID') ?? '';
+  const fcmAccessToken = Deno.env.get('FCM_ACCESS_TOKEN') ?? '';
+  const fcmConfigured = Boolean(fcmProjectId && fcmAccessToken);
+
+  const safeBody =
+    payload.category === 'message'
+      ? 'You have a new message on TUKUBI.'
+      : payload.body;
+
+  let sent = 0;
+  let failed = 0;
+  const staleIds: string[] = [];
+
+  if (fcmConfigured && tokens && tokens.length > 0) {
+    for (const row of tokens) {
+      if (row.token_provider !== 'fcm') continue;
+      const res = await fetch(
+        `https://fcm.googleapis.com/v1/projects/${fcmProjectId}/messages:send`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fcmAccessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: {
+              token: row.token,
+              notification: {
+                title: payload.title,
+                body: safeBody,
+              },
+              data: {
+                route: payload.route,
+                category: payload.category ?? 'general',
+              },
+            },
+          }),
+        }
+      );
+
+      if (res.ok) {
+        sent++;
+      } else {
+        failed++;
+        if (res.status === 404 || res.status === 410) {
+          staleIds.push(row.id);
+        }
+      }
+    }
+  }
+
+  if (staleIds.length > 0) {
+    await supabase
+      .from('mobile_push_tokens')
+      .update({ is_active: false })
+      .in('id', staleIds);
+  }
 
   return new Response(
     JSON.stringify({
       ok: true,
-      recipient_user_id: payload.recipient_user_id,
       active_tokens: tokens?.length ?? 0,
-      transports_configured: { fcm: fcmConfigured, apns: apnsConfigured },
-      note:
-        !fcmConfigured && !apnsConfigured
-          ? 'No push provider credentials configured yet; tokens verified only.'
-          : 'Ready for transport dispatch.',
+      sent,
+      failed,
+      deactivated_stale: staleIds.length,
+      fcm_configured: fcmConfigured,
     }),
     { status: 200, headers: { 'Content-Type': 'application/json' } }
   );

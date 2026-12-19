@@ -5,15 +5,24 @@ export const dynamic = 'force-dynamic';
 const UNIVERSAL_LINK_PATHS = [
   { '/': '/home*' },
   { '/': '/explore*' },
-  { '/': '/marketplace*' },
-  { '/': '/reels*' },
-  { '/': '/shorts*' },
+  { '/': '/post*' },
+  { '/': '/user*' },
   { '/': '/profile*' },
   { '/': '/messages*' },
   { '/': '/notifications*' },
   { '/': '/friends*' },
+  { '/': '/communities*' },
+  { '/': '/pages*' },
+  { '/': '/events*' },
+  { '/': '/reels*' },
+  { '/': '/shorts*' },
+  { '/': '/podcasts*' },
+  { '/': '/live*' },
+  { '/': '/creator-studio*' },
+  { '/': '/marketplace*' },
   { '/': '/financial-center*' },
   { '/': '/finance*' },
+  { '/': '/auth/callback*' },
 ];
 
 export async function GET() {
