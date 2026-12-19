@@ -339,12 +339,6 @@ abstract class AppLocalizations {
   /// **'Continue with Google'**
   String get authContinueGoogle;
 
-  /// No description provided for @authContinueFacebook.
-  ///
-  /// In en, this message translates to:
-  /// **'Continue with Facebook'**
-  String get authContinueFacebook;
-
   /// No description provided for @authContinueApple.
   ///
   /// In en, this message translates to:

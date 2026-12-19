@@ -105,6 +105,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             decoration: InputDecoration(
                               labelText: l10n.authEmailLabel,
                               hintText: l10n.authEmailHint,
+                              prefixIcon: const Icon(Icons.mail_outline_rounded),
                             ),
                             validator: (v) =>
                                 AuthValidators.isValidEmail(v ?? '')

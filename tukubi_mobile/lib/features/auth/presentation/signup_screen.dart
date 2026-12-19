@@ -132,6 +132,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       decoration: InputDecoration(
                         labelText: l10n.authDisplayNameLabel,
                         hintText: l10n.authDisplayNameHint,
+                        prefixIcon: const Icon(Icons.person_outline_rounded),
                       ),
                       validator: (v) =>
                           AuthValidators.isValidDisplayName(v ?? '')
@@ -146,6 +147,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       decoration: InputDecoration(
                         labelText: l10n.authUsernameLabel,
                         hintText: l10n.authUsernameHint,
+                        prefixIcon: const Icon(Icons.alternate_email_rounded),
                         prefixText: '@',
                       ),
                       validator: (v) =>
@@ -161,6 +163,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       decoration: InputDecoration(
                         labelText: l10n.authEmailLabel,
                         hintText: l10n.authEmailHint,
+                        prefixIcon: const Icon(Icons.mail_outline_rounded),
                       ),
                       validator: (v) =>
                           AuthValidators.isValidEmail(v ?? '')
@@ -175,6 +178,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       decoration: InputDecoration(
                         labelText: l10n.authPasswordLabel,
                         hintText: l10n.authPasswordHint,
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
                         suffixIcon: IconButton(
                           onPressed: () => setState(
                             () => _obscurePassword = !_obscurePassword,
@@ -198,6 +202,17 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       textInputAction: TextInputAction.done,
                       decoration: InputDecoration(
                         labelText: l10n.authConfirmPasswordLabel,
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
                       ),
                       validator: (v) => v == _passwordController.text
                           ? null

@@ -267,10 +267,10 @@ export default async function MessagesPage({
       .from('messages')
       .select('id, sender_id, body, created_at, edited_at, deleted_at, deleted_for, message_kind, client_message_id, sequence_number, reply_to_id, metadata, profiles:profiles!messages_sender_id_fkey(display_name)')
       .eq('conversation_id', selectedId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(100);
 
-    const visibleRows = (threadResult.data ?? []).filter((row: any) => {
+    const visibleRows = [...(threadResult.data ?? [])].reverse().filter((row: any) => {
       if (Array.isArray(row.deleted_for) && user?.id && row.deleted_for.includes(user.id)) {
         return false;
       }
@@ -278,15 +278,24 @@ export default async function MessagesPage({
     });
 
     const msgIds = visibleRows.map((r: any) => r.id).filter(Boolean);
-    const reactionsByMsg = new Map<string, { emoji: string; user_id: string }[]>();
+    const reactionsByMsg = new Map<string, { emoji: string; count: number; users: string[] }[]>();
     if (msgIds.length > 0) {
       const { data: reactionRows } = await supabase
         .from('message_reactions')
-        .select('message_id, emoji, user_id')
+        .select('message_id, emoji, profile_id')
         .in('message_id', msgIds);
       for (const rx of reactionRows ?? []) {
+        if (!rx.profile_id) continue;
         const list = reactionsByMsg.get(rx.message_id) ?? [];
-        list.push({ emoji: rx.emoji, user_id: rx.user_id });
+        const existing = list.find((item) => item.emoji === rx.emoji);
+        if (existing) {
+          if (!existing.users.includes(rx.profile_id)) {
+            existing.users.push(rx.profile_id);
+            existing.count = existing.users.length;
+          }
+        } else {
+          list.push({ emoji: rx.emoji, count: 1, users: [rx.profile_id] });
+        }
         reactionsByMsg.set(rx.message_id, list);
       }
     }

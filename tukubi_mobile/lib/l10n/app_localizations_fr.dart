@@ -134,9 +134,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get authContinueGoogle => 'Continuer avec Google';
 
   @override
-  String get authContinueFacebook => 'Continuer avec Facebook';
-
-  @override
   String get authContinueApple => 'Continuer avec Apple';
 
   @override

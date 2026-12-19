@@ -133,9 +133,6 @@ class AppLocalizationsHt extends AppLocalizations {
   String get authContinueGoogle => 'Kontinye ak Google';
 
   @override
-  String get authContinueFacebook => 'Kontinye ak Facebook';
-
-  @override
   String get authContinueApple => 'Kontinye ak Apple';
 
   @override

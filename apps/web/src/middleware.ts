@@ -47,6 +47,9 @@ const PUBLIC_EXEMPT_ROUTES = [
   '/help',
   '/learn',
   '/about',
+  '/download',
+  '/downloads',
+  '/api/v1/mobile/version',
   '/api/v1/help',
 ];
 

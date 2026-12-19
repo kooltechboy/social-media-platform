@@ -227,7 +227,7 @@ export function SignInForm() {
       <SocialAuthButtons variant="daylight" onError={(err) => setErrorMessage(err)} />
 
       {/* Create Account Link */}
-      <div className="mt-6 text-center">
+      <div className="mt-6 text-center space-y-3">
         <p className="text-xs text-[#475569] font-medium">
           Don&apos;t have an account?{' '}
           <Link
@@ -235,6 +235,14 @@ export function SignInForm() {
             className="font-bold text-[#0E7490] hover:text-[#C2410C] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9] rounded-md px-1 transition-colors"
           >
             Create your account
+          </Link>
+        </p>
+        <p className="text-xs text-[#475569]">
+          <Link
+            href="/download"
+            className="inline-flex items-center gap-1.5 font-semibold text-[#0B1B3B] bg-[#00C2A8]/15 hover:bg-[#00C2A8]/25 border border-[#00C2A8]/40 rounded-full px-4 py-2 transition-colors min-h-[38px]"
+          >
+            Get TUKUBI App (Android APK or PWA)
           </Link>
         </p>
       </div>

@@ -228,15 +228,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ? null
                           : () => _signInOAuth(OAuthProvider.google),
                     ),
-                    const SizedBox(height: TukubiSpacing.sm),
-                    TukubiButton(
-                      label: l10n.authContinueFacebook,
-                      icon: Icons.facebook_rounded,
-                      variant: TukubiButtonVariant.secondary,
-                      onPressed: _isLoading
-                          ? null
-                          : () => _signInOAuth(OAuthProvider.facebook),
-                    ),
                     if (isIos) ...[
                       const SizedBox(height: TukubiSpacing.sm),
                       TukubiButton(

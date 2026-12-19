@@ -298,8 +298,8 @@ export async function exportAccountDataAction(): Promise<ActionResponse<{ export
     supabase.from('notification_preferences').select('*').eq('profile_id', user.id).maybeSingle(),
     supabase.from('profile_counts').select('*').eq('profile_id', user.id).maybeSingle(),
     supabase.from('posts').select('id, content, visibility, created_at, likes_count, comments_count').eq('author_id', user.id).limit(200),
-    supabase.from('post_comments').select('id, post_id, content, created_at').eq('author_id', user.id).limit(200),
-    supabase.from('saved_posts').select('id, post_id, created_at').eq('user_id', user.id).limit(100),
+    supabase.from('comments').select('id, post_id, content, created_at').eq('author_id', user.id).limit(200),
+    supabase.from('saved_posts').select('id, post_id, created_at').eq('profile_id', user.id).limit(100),
   ]);
 
   const exportPayload = {
