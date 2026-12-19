@@ -230,14 +230,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ],
                         const SizedBox(height: TukubiSpacing.md),
                         if (_isOwnProfile)
-                          TukubiButton(
-                            label: 'Edit profile',
-                            variant: TukubiButtonVariant.secondary,
-                            icon: Icons.edit_outlined,
-                            onPressed: () async {
-                              await context.push('/profile/edit');
-                              _load();
-                            },
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TukubiButton(
+                                  label: 'Edit profile',
+                                  variant: TukubiButtonVariant.secondary,
+                                  icon: Icons.edit_outlined,
+                                  onPressed: () async {
+                                    await context.push('/profile/edit');
+                                    _load();
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: TukubiSpacing.xs),
+                              Expanded(
+                                child: TukubiButton(
+                                  label: 'Creator Studio',
+                                  variant: TukubiButtonVariant.secondary,
+                                  icon: Icons.dashboard_outlined,
+                                  onPressed: () =>
+                                      context.push('/creator-studio'),
+                                ),
+                              ),
+                            ],
                           )
                         else
                           Row(

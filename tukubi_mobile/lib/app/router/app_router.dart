@@ -7,17 +7,23 @@ import '../../features/auth/presentation/account_deletion_screen.dart';
 import '../../features/auth/presentation/forgot_password_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/signup_screen.dart';
+import '../../features/creator_studio/presentation/creator_studio_screen.dart';
+import '../../features/events/presentation/events_screen.dart';
 import '../../features/explore/presentation/explore_screen.dart';
 import '../../features/feed/presentation/home_feed_screen.dart';
+import '../../features/live/presentation/live_screen.dart';
+import '../../features/marketplace/presentation/marketplace_screen.dart';
 import '../../features/messaging/presentation/chat_thread_screen.dart';
 import '../../features/messaging/presentation/messages_inbox_screen.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
+import '../../features/podcasts/presentation/podcasts_screen.dart';
 import '../../features/posts/presentation/composer_screen.dart';
 import '../../features/posts/presentation/post_detail_screen.dart';
 import '../../features/profiles/presentation/edit_profile_screen.dart';
 import '../../features/profiles/presentation/friends_screen.dart';
 import '../../features/profiles/presentation/profile_screen.dart';
+import '../../features/reels/presentation/reels_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../shared/widgets/state_views.dart';
 import 'scaffold_with_nav_bar.dart';
@@ -136,6 +142,30 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/notifications',
         builder: (_, _) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/reels',
+        builder: (_, _) => const ReelsScreen(),
+      ),
+      GoRoute(
+        path: '/podcasts',
+        builder: (_, _) => const PodcastsScreen(),
+      ),
+      GoRoute(
+        path: '/live',
+        builder: (_, _) => const LiveScreen(),
+      ),
+      GoRoute(
+        path: '/creator-studio',
+        builder: (_, _) => const CreatorStudioScreen(),
+      ),
+      GoRoute(
+        path: '/events',
+        builder: (_, _) => const EventsScreen(),
+      ),
+      GoRoute(
+        path: '/marketplace',
+        builder: (_, _) => const MarketplaceScreen(),
       ),
       GoRoute(
         path: '/settings',

@@ -1,0 +1,5 @@
+# Copy to tukubi_mobile/android/key.properties (GITIGNORED — NEVER commit real credentials).
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=/absolute/path/to/tukubi-upload-keystore.jks

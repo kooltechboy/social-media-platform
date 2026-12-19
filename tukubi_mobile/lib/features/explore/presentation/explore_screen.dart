@@ -135,9 +135,49 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
       appBar: AppBar(
         title: const Text('Explore'),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(104),
+          preferredSize: const Size.fromHeight(152),
           child: Column(
             children: [
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TukubiSpacing.md,
+                  ),
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.smart_display_outlined, size: 16),
+                      label: const Text('Reels'),
+                      onPressed: () => context.push('/reels'),
+                    ),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.podcasts_rounded, size: 16),
+                      label: const Text('Podcasts'),
+                      onPressed: () => context.push('/podcasts'),
+                    ),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.live_tv_rounded, size: 16),
+                      label: const Text('Live'),
+                      onPressed: () => context.push('/live'),
+                    ),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.event_outlined, size: 16),
+                      label: const Text('Events'),
+                      onPressed: () => context.push('/events'),
+                    ),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.storefront_outlined, size: 16),
+                      label: const Text('Marketplace'),
+                      onPressed: () => context.push('/marketplace'),
+                    ),
+                  ],
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: TukubiSpacing.md,
