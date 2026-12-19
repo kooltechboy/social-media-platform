@@ -1,0 +1,128 @@
+{
+  "@@locale": "en",
+  "appName": "TUKUBI",
+  "appTagline": "The Caribbean Connected.",
+  "appSubTagline": "Born in the Caribbean. Built for the World.",
+
+  "navHome": "Home",
+  "navExplore": "Explore",
+  "navCreate": "Create",
+  "navMessages": "Messages",
+  "navProfile": "Profile",
+
+  "actionContinue": "Continue",
+  "actionSave": "Save",
+  "actionCancel": "Cancel",
+  "actionRetry": "Retry",
+  "actionSkip": "Skip for now",
+  "actionSignOut": "Sign out",
+  "actionBack": "Back",
+  "actionOpenSettings": "Settings",
+  "actionConfirm": "Confirm",
+
+  "offlineBanner": "You are offline. Changes will sync when reconnected.",
+  "configMissingTitle": "Configuration required",
+  "configMissingBody": "Provide SUPABASE_URL and SUPABASE_ANON_KEY via --dart-define-from-file to launch TUKUBI.",
+
+  "authSignInTitle": "Welcome back",
+  "authSignInSubtitle": "Sign in to connect across the Caribbean and the diaspora.",
+  "authSignUpTitle": "Join TUKUBI",
+  "authSignUpSubtitle": "One account for Web, Android, and iOS.",
+  "authEmailLabel": "Email address",
+  "authEmailHint": "you@example.com",
+  "authPasswordLabel": "Password",
+  "authPasswordHint": "Minimum 8 characters",
+  "authConfirmPasswordLabel": "Confirm password",
+  "authUsernameLabel": "Username",
+  "authUsernameHint": "e.g. islandcreator",
+  "authDisplayNameLabel": "Display name",
+  "authDisplayNameHint": "Your public name",
+  "authSignInButton": "Sign in",
+  "authCreateAccountButton": "Create account",
+  "authForgotPassword": "Forgot password?",
+  "authNoAccount": "New to TUKUBI?",
+  "authHaveAccount": "Already have an account?",
+  "authOrContinueWith": "or continue with",
+  "authContinueGoogle": "Continue with Google",
+  "authContinueFacebook": "Continue with Facebook",
+  "authContinueApple": "Continue with Apple",
+  "authResetTitle": "Reset your password",
+  "authResetSubtitle": "Enter the email linked to your TUKUBI account and we will send a reset link.",
+  "authResetButton": "Send reset link",
+  "authResetSent": "Check your email for the password reset link.",
+  "authNewPasswordTitle": "Set a new password",
+  "authNewPasswordButton": "Update password",
+  "authPasswordUpdated": "Password updated. You are ready to continue.",
+  "authEmailVerificationSent": "Check your email to confirm your account before signing in.",
+  "authTermsAgreement": "I agree to the TUKUBI Terms of Service, Privacy Notice, and Community Standards.",
+  "authErrorInvalidCredentials": "Invalid email or password. Please try again.",
+  "authErrorNetwork": "Network error. Check your connection and try again.",
+  "authErrorEmailInvalid": "Enter a valid email address.",
+  "authErrorPasswordShort": "Password must be at least 8 characters.",
+  "authErrorPasswordMismatch": "Passwords do not match.",
+  "authErrorUsernameInvalid": "Use 3–30 lowercase letters, numbers, or underscores.",
+  "authErrorDisplayNameRequired": "Display name is required.",
+  "authErrorTermsRequired": "Please accept the terms to continue.",
+
+  "onboardingTitle": "Make TUKUBI yours",
+  "onboardingSubtitle": "Share your Caribbean roots only if you choose — cultural identity is optional and private by default.",
+  "onboardingTerritoryLabel": "Caribbean territory or diaspora hub (optional)",
+  "onboardingTerritoryNone": "Prefer not to share",
+  "onboardingInterestsLabel": "Choose topics you enjoy",
+  "onboardingPrivacyNote": "You can change or hide these details anytime in Settings.",
+  "onboardingFinishButton": "Enter TUKUBI",
+
+  "homeTitle": "Home",
+  "homePhaseNote": "Connected to your live TUKUBI account. Full ranked feed, stories, and engagement arrive in Phase 2.",
+  "exploreTitle": "Explore",
+  "explorePhaseNote": "People search, communities, pages, events, and creator discovery arrive in Phase 2.",
+  "createTitle": "Create",
+  "createPhaseNote": "Text, multi-photo, video, link preview composer with offline drafts arrives in Phase 2.",
+  "messagesTitle": "Messages",
+  "messagesPhaseNote": "Real-time 1:1 and group messaging with friend picker, receipts, and push arrives in Phase 3.",
+  "messagesSecurityNotice": "Messages are encrypted in transit (TLS) and at rest.",
+  "profileTitle": "Profile",
+  "profileSignedInAs": "Signed in as {email}",
+  "@profileSignedInAs": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "profileEditComingSoon": "Profile editing and media tabs arrive in Phase 2.",
+
+  "settingsTitle": "Settings",
+  "settingsAppearance": "Appearance",
+  "settingsThemeDark": "Midnight Reef (Dark)",
+  "settingsThemeLight": "Island Daylight (Light)",
+  "settingsThemeSystem": "System default",
+  "settingsLanguage": "Language",
+  "settingsPrivacySafety": "Privacy & Safety",
+  "settingsLegal": "Terms, Privacy & Safety",
+  "settingsAppVersion": "App version {version}",
+  "@settingsAppVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDeleteAccount": "Delete account",
+  "settingsDeleteAccountSubtitle": "Schedule deletion with a 30-day recovery window.",
+  "settingsSignOutConfirm": "Sign out of TUKUBI on this device?",
+
+  "deleteAccountTitle": "Delete account",
+  "deleteAccountWarning": "Requesting deletion places your account in a 30-day grace period. You can cancel anytime before permanent removal.",
+  "deleteAccountReasonLabel": "Reason (optional)",
+  "deleteAccountReasonHint": "Tell us why you are leaving",
+  "deleteAccountRequestButton": "Schedule account deletion",
+  "deleteAccountPendingTitle": "Deletion scheduled",
+  "deleteAccountPendingBody": "Your account is currently scheduled for deletion. You can cancel this request now.",
+  "deleteAccountCancelButton": "Cancel deletion request",
+  "deleteAccountCancelled": "Deletion request cancelled. Your account is active again.",
+
+  "stateErrorTitle": "Something went wrong",
+  "stateEmptyTitle": "Nothing here yet",
+  "stateLoadingLabel": "Loading"
+}
