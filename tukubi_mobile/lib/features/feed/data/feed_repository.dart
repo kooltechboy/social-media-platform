@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -414,7 +413,7 @@ class FeedRepository {
   Future<String> publishPost({
     required String content,
     required String visibility,
-    List<File> imageFiles = const <File>[],
+    List<XFile> imageFiles = const <XFile>[],
     String? communityId,
     String? idempotencyKey,
   }) async {
@@ -428,9 +427,9 @@ class FeedRepository {
       final uploadedPaths = <String>[];
 
       for (final file in imageFiles) {
-        final mimeType = lookupMimeType(file.path) ?? 'image/jpeg';
-        final ext = file.path.contains('.')
-            ? file.path.split('.').last.toLowerCase()
+        final mimeType = file.mimeType ?? lookupMimeType(file.name) ?? 'image/jpeg';
+        final ext = file.name.contains('.')
+            ? file.name.split('.').last.toLowerCase()
             : 'jpg';
         final objectPath = '$uid/${_uuid.v4()}.$ext';
         final bytes = await file.readAsBytes();

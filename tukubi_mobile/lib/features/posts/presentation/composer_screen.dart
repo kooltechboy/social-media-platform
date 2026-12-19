@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -27,7 +26,7 @@ class _ComposerScreenState extends ConsumerState<ComposerScreen> {
   final _draftStore = DraftStore();
 
   String _visibility = 'public';
-  final List<File> _selectedImages = <File>[];
+  final List<XFile> _selectedImages = <XFile>[];
   List<ComposerDraft> _drafts = <ComposerDraft>[];
   String? _activeDraftId;
   String _idempotencyKey = const Uuid().v4();
@@ -60,7 +59,7 @@ class _ComposerScreenState extends ConsumerState<ComposerScreen> {
       setState(() {
         for (final x in picked) {
           if (_selectedImages.length < 6) {
-            _selectedImages.add(File(x.path));
+            _selectedImages.add(x);
           }
         }
       });
@@ -81,7 +80,7 @@ class _ComposerScreenState extends ConsumerState<ComposerScreen> {
       );
       if (picked == null || !mounted) return;
       if (_selectedImages.length < 6) {
-        setState(() => _selectedImages.add(File(picked.path)));
+        setState(() => _selectedImages.add(picked));
       }
     } catch (_) {
       if (!mounted) return;
@@ -124,7 +123,7 @@ class _ComposerScreenState extends ConsumerState<ComposerScreen> {
       final postId = await repo.publishPost(
         content: text,
         visibility: _visibility,
-        imageFiles: List<File>.from(_selectedImages),
+        imageFiles: List<XFile>.from(_selectedImages),
         idempotencyKey: _idempotencyKey,
       );
       if (_activeDraftId != null) {
@@ -293,12 +292,24 @@ class _ComposerScreenState extends ConsumerState<ComposerScreen> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(TukubiRadii.md),
-                          child: Image.file(
-                            _selectedImages[index],
-                            width: 110,
-                            height: 110,
-                            fit: BoxFit.cover,
-                          ),
+                          child: kIsWeb
+                              ? Image.network(
+                                  _selectedImages[index].path,
+                                  width: 110,
+                                  height: 110,
+                                  fit: BoxFit.cover,
+                                )
+                              : FutureBuilder<Uint8List>(
+                                  future: _selectedImages[index].readAsBytes(),
+                                  builder: (_, snap) => snap.hasData
+                                      ? Image.memory(
+                                          snap.data!,
+                                          width: 110,
+                                          height: 110,
+                                          fit: BoxFit.cover,
+                                        )
+                                      : const SizedBox(width: 110, height: 110),
+                                ),
                         ),
                         Positioned(
                           top: 4,

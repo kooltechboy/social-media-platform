@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Normalized application error hierarchy so UI layers never leak raw stack
@@ -42,7 +40,9 @@ class BackendException extends AppException {
 /// Converts arbitrary SDK/network exceptions into a safe [AppException].
 AppException mapToAppException(Object error) {
   if (error is AppException) return error;
-  if (error is SocketException) {
+  if (error.runtimeType.toString().contains('SocketException') ||
+      error.toString().contains('SocketException') ||
+      error.toString().contains('ClientException')) {
     return NetworkException(
       'Unable to reach TUKUBI servers. Check your connection.',
       cause: error,

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -264,7 +263,7 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
     }
   }
 
-  Future<void> _sendText({File? imageFile}) async {
+  Future<void> _sendText({XFile? imageFile}) async {
     final text = _inputController.text.trim();
     if (text.isEmpty && imageFile == null) return;
     final repo = ref.read(messagingRepositoryProvider);
@@ -361,7 +360,7 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
       maxWidth: 1600,
     );
     if (picked != null && mounted) {
-      await _sendText(imageFile: File(picked.path));
+      await _sendText(imageFile: picked);
     }
   }
 

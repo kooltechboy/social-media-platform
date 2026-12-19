@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -87,13 +86,13 @@ class ProfileRepository {
     }
   }
 
-  Future<String> uploadAvatar(File file) async {
+  Future<String> uploadAvatar(XFile file) async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) throw const AuthFailureException('Sign in required.');
     try {
-      final mimeType = lookupMimeType(file.path) ?? 'image/jpeg';
-      final ext = file.path.contains('.')
-          ? file.path.split('.').last.toLowerCase()
+      final mimeType = file.mimeType ?? lookupMimeType(file.name) ?? 'image/jpeg';
+      final ext = file.name.contains('.')
+          ? file.name.split('.').last.toLowerCase()
           : 'jpg';
       final path = '$uid/avatar_${_uuid.v4()}.$ext';
       final bytes = await file.readAsBytes();

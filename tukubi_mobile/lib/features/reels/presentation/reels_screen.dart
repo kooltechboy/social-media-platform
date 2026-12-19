@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -177,7 +175,7 @@ class _ReelsScreenState extends ConsumerState<ReelsScreen>
     setState(() => _uploading = true);
     try {
       await ref.read(reelsRepositoryProvider)?.uploadReel(
-        videoFile: File(picked.path),
+        videoFile: picked,
         title: title,
       );
       if (!mounted) return;

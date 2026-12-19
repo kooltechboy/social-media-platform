@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -29,7 +28,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final _picker = ImagePicker();
 
   FullProfile? _original;
-  File? _newAvatarFile;
+  XFile? _newAvatarFile;
   bool _loading = true;
   bool _saving = false;
 
@@ -73,7 +72,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       maxWidth: 1024,
     );
     if (picked != null && mounted) {
-      setState(() => _newAvatarFile = File(picked.path));
+      setState(() => _newAvatarFile = picked);
     }
   }
 
@@ -154,10 +153,20 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   Center(
                     child: Stack(
                       children: [
-                        if (_newAvatarFile != null)
+                        if (_newAvatarFile != null && kIsWeb)
                           CircleAvatar(
                             radius: 46,
-                            backgroundImage: FileImage(_newAvatarFile!),
+                            backgroundImage: NetworkImage(_newAvatarFile!.path),
+                          )
+                        else if (_newAvatarFile != null)
+                          FutureBuilder<Uint8List>(
+                            future: _newAvatarFile!.readAsBytes(),
+                            builder: (_, snap) => snap.hasData
+                                ? CircleAvatar(
+                                    radius: 46,
+                                    backgroundImage: MemoryImage(snap.data!),
+                                  )
+                                : const CircleAvatar(radius: 46),
                           )
                         else
                           TukubiAvatar(

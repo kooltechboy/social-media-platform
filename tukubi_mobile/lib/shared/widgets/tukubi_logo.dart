@@ -15,7 +15,7 @@ class TukubiLogo extends StatelessWidget {
     final asset = symbolOnly
         ? 'assets/branding/tukubi-symbol.svg'
         : isDark
-        ? 'assets/branding/tukubi-logo-dark.svg'
+        ? 'assets/branding/tukubi-logo-compact.svg'
         : 'assets/branding/tukubi-logo.svg';
 
     return Semantics(

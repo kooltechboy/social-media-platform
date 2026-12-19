@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -191,7 +190,7 @@ class ReelsRepository {
 
   /// Uploads video strictly into owner folder prefix (enforced by 00128!).
   Future<void> uploadReel({
-    required File videoFile,
+    required XFile videoFile,
     required String title,
     String category = 'general',
     int durationSeconds = 15,
@@ -199,10 +198,11 @@ class ReelsRepository {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) throw const AuthFailureException('Sign in required.');
     try {
-      final ext = videoFile.path.contains('.')
-          ? videoFile.path.split('.').last.toLowerCase()
+      final ext = videoFile.name.contains('.')
+          ? videoFile.name.split('.').last.toLowerCase()
           : 'mp4';
-      final mimeType = lookupMimeType(videoFile.path) ?? 'video/mp4';
+      final mimeType =
+          videoFile.mimeType ?? lookupMimeType(videoFile.name) ?? 'video/mp4';
       final objectPath = '$uid/reel_${_uuid.v4()}.$ext';
       final bytes = await videoFile.readAsBytes();
       await _client.storage

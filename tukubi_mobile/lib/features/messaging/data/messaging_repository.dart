@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -385,7 +384,7 @@ class MessagingRepository {
     required String conversationId,
     required String body,
     required String clientMessageId,
-    File? imageFile,
+    XFile? imageFile,
     Map<String, dynamic> existingMetadata = const <String, dynamic>{},
   }) async {
     final uid = _client.auth.currentUser?.id;
@@ -395,9 +394,10 @@ class MessagingRepository {
       var kind = imageFile != null ? 'image' : 'text';
 
       if (imageFile != null) {
-        final mimeType = lookupMimeType(imageFile.path) ?? 'image/jpeg';
-        final ext = imageFile.path.contains('.')
-            ? imageFile.path.split('.').last.toLowerCase()
+        final mimeType =
+            imageFile.mimeType ?? lookupMimeType(imageFile.name) ?? 'image/jpeg';
+        final ext = imageFile.name.contains('.')
+            ? imageFile.name.split('.').last.toLowerCase()
             : 'jpg';
         final path = '$uid/msg_${_uuid.v4()}.$ext';
         final bytes = await imageFile.readAsBytes();
